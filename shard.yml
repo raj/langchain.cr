@@ -1,0 +1,13 @@
+name: langchain
+version: 0.1.0
+
+description: |
+  Idiomatic, high-performance LangChain implementation in Crystal.
+  Build LLM-powered applications, LCEL composable chains, RAG pipelines, and autonomous tool-calling agents.
+
+authors:
+  - raj deenoo <raj.deenoo@top-webgroup.com>
+
+crystal: ">= 1.18.0"
+
+license: MIT
