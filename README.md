@@ -4,7 +4,7 @@ Implémentation idiomatique, typée et ultra-performante de **LangChain** en lan
 
 `langchain.cr` permet de construire des applications alimentées par des LLMs, des pipelines LCEL composables, du RAG haute performance et des agents autonomes avec appel d'outils (*Tool Calling*).
 
-Consultez le plan détaillé d'architecture et de migration dans [migration.md](migration.md).
+Consultez le plan d'architecture général dans [migration.md](migration.md) et le blueprint technique détaillé dans [implementation.md](implementation.md).
 
 ## Points Clés
 
