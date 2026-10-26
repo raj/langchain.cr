@@ -1,0 +1,135 @@
+# Tutoriel 5 — Agent autonome ReAct avec Tool Calling
+
+> **Objectif** : donner au modèle des outils à invoquer et le laisser boucler jusqu'à la réponse finale.
+> **Fichier de référence** : [`examples/05_tool_calling_agent.cr`](examples/05_tool_calling_agent.cr)
+> **Prérequis** : Tutoriels 1-4. Clé `OPENAI_API_KEY` pour l'exécution — la déclaration des outils est validée à la compilation.
+
+```bash
+export OPENAI_API_KEY=sk-...
+crystal run examples/05_tool_calling_agent.cr
+```
+
+---
+
+## 1. Les trois briques
+
+1. **Un outil typé** (`TypedTool`) : le modèle voit son schéma JSON, l'appel
+   arrive **déjà désérialisé** en struct Crystal.
+2. **Un registre** (`ToolRegistry`) : collection d'outils + exécution sécurisée.
+3. **L'agent** (`ToolCallingAgent`) : la boucle ReAct — le modèle demande un
+   outil, l'agent l'exécute, renvoie le résultat, et recommence.
+
+## 2. Déclarer un outil
+
+```crystal
+struct ConversionArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter amount : Float64
+  getter from : String
+  getter to : String
+end
+
+class CurrencyConverterTool < LangChain::Core::TypedTool(ConversionArgs)
+  def name : String
+    "convert_currency"
+  end
+
+  def description : String
+    "Convertit un montant entre deux devises (EUR, USD, JPY, GBP)."
+  end
+
+  def execute(args : ConversionArgs) : String
+    rate = case {args.from.upcase, args.to.upcase}
+           when {"EUR", "USD"} then 1.08
+           when {"USD", "EUR"} then 0.92
+           else                     1.0
+           end
+    "#{(args.amount * rate).round(2)} #{args.to}"
+  end
+end
+```
+
+Le schéma transmis au modèle est **généré à la compilation** (tutoriel 4).
+Côté exécution :
+
+- arguments valides → `execute` reçoit un `ConversionArgs` ;
+- JSON invalide ou champ manquant → `Errors::ToolExecutionError` (jamais
+  d'exception de parsing qui fuit vers l'agent).
+
+Pour un outil jetable sans struct : `LambdaTool.new("nom", "description") { |args_json| ... }`.
+
+## 3. Assembler l'agent
+
+```crystal
+tools = LangChain::Core::ToolRegistry.new
+tools.register(CurrencyConverterTool.new)
+
+memory = LangChain::Memory::WindowBufferMemory.new(k: 6)
+
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: key),
+  tools: tools,
+  history: memory,
+)
+```
+
+## 4. La boucle ReAct
+
+```crystal
+reponse = agent.run("Combien font 150 EUR en USD ?")
+puts reponse.content
+```
+
+Déroulé interne :
+
+```
+┌─ itération 1 : le modèle → AIMessage(tool_calls: [convert_currency(150, EUR, USD)])
+│                l'agent exécute l'outil → ToolMessage("162.0 USD")
+├─ itération 2 : le modèle voit le résultat → AIMessage("150 EUR équivaut à 162 USD")
+└─ plus de tool_calls → réponse finale retournée
+```
+
+Garde-fous :
+
+- **`max_iterations`** (défaut 15) : au-delà, `Errors::AgentMaxIterationsError` —
+  un agent qui boucle ne tourne pas indéfiniment ;
+- **`history`** : la `WindowBufferMemory` ne conserve que les `k` derniers
+  messages — le contexte de la conversation persiste entre deux `run` sans
+  exploser la fenêtre de tokens.
+
+```crystal
+agent.run("Et en JPY ?")   # le modèle se souvient du montant précédent
+```
+
+## 5. Middlewares : intercepter chaque étape
+
+```crystal
+class TraceMiddleware < LangChain::Agents::AgentMiddleware
+  def before_step(state : LangChain::Agents::AgentState)
+    puts "[itération #{state.iteration}] #{state.messages.size} messages"
+  end
+
+  def after_step(state : LangChain::Agents::AgentState, step : LangChain::Core::Message)
+    # journalisation, garde-fous métier, mesure de latence...
+  end
+end
+
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: model, tools: tools,
+  middlewares: [TraceMiddleware.new] of LangChain::Agents::AgentMiddleware,
+  history: memory,
+)
+```
+
+## 6. Agent en chaîne LCEL
+
+`AgentExecutor` enveloppe l'agent en `Runnable(String, AIMessage)` :
+
+```crystal
+executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Sois factuel")
+chaine = LangChain::Core::LambdaRunnable(String, String).new(&.upcase) | ...
+```
+
+**Précédent** : [Tutoriel 4](tutorial_04.md) · **Suivant** : [Tutoriel 6 — Ollama local](tutorial_06.md)

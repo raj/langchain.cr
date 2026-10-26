@@ -30,6 +30,19 @@ Consultez le plan d'architecture général dans [migration.md](migration.md) et 
    shards install
    ```
 
+## Tutoriels
+
+Parcourez le shard pas à pas (chaque tutoriel s'appuie sur un exemple exécutable de `examples/`) :
+
+1. [Dialogue simple avec un modèle de chat](tutorial_01.md)
+2. [Streaming de tokens en temps réel](tutorial_02.md)
+3. [Chaînes LCEL typées (`prompt | model | parser`)](tutorial_03.md)
+4. [Extraction structurée type-safe](tutorial_04.md)
+5. [Agent autonome ReAct avec Tool Calling](tutorial_05.md)
+6. [Modèles 100 % locaux avec Ollama](tutorial_06.md)
+7. [Pipeline RAG complet (in-memory)](tutorial_07.md)
+8. [Outils distants via MCP (Model Context Protocol)](tutorial_08.md)
+
 ## Démarrage rapide
 
 ### 1. Chaîne LCEL Typée
