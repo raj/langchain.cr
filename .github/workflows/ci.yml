@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: "1.18.2"
+      - name: Install shards
+        run: shards install
+      - name: Format check
+        run: crystal tool format --check src spec
+      - name: Run specs
+        run: crystal spec --order=random
