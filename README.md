@@ -32,37 +32,84 @@ Consultez le plan d'architecture général dans [migration.md](migration.md) et 
 
 ## Démarrage rapide
 
+### 1. Chaîne LCEL Typée
+
 ```crystal
 require "langchain"
 
-# Chaîne LCEL typée, vérifiée à la compilation :
-# les templates produisent des `PromptValue`, les modèles les consomment.
-upcase = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
+prompt = LangChain::Core::PromptTemplate.from_template("Traduis en anglais : {texte}")
+model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini")
+parser = LangChain::Core::StringOutputParser.new
 
-# Avec un fournisseur (Sprint 1) :
-# model = LangChain::Providers::OpenAICompatibleChatModel.new("gpt-4o-mini")
-# chain = prompt | model | upcase
-# puts chain.invoke({"texte" => "un long article"})
-
-# Messages polymorphes : sérialisation et relecture JSON complètes
-msgs = [] of LangChain::Core::Message
-msgs << LangChain::Core::SystemMessage.new("Tu es utile.")
-msgs << LangChain::Core::HumanMessage.new("Bonjour")
-reliquat = Array(LangChain::Core::Message).from_json(msgs.to_json) # round-trip
+chain = prompt | model | parser
+puts chain.invoke({"texte" => "Bonjour le monde"})
 ```
 
-Lancez la suite de tests : `crystal spec`.
+### 2. Recherche Documentaire RAG In-Memory
+
+```crystal
+require "langchain"
+
+docs = [
+  LangChain::Core::Document.new("Crystal offre des performances C avec une syntaxe Ruby."),
+  LangChain::Core::Document.new("LangChain permet de composer des chaînes et des agents."),
+]
+
+embeddings = LangChain::Providers::OpenAIEmbeddings.new
+store = LangChain::RAG::InMemoryVectorStore.from_documents(docs, embeddings)
+retriever = store.as_retriever(k: 1)
+
+top_docs = retriever.invoke("syntaxe de Crystal")
+puts top_docs.first.page_content
+```
+
+### 3. Agent Autonome ReAct (Tool Calling)
+
+```crystal
+require "langchain"
+
+struct SearchArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+  getter query : String
+end
+
+class SearchTool < LangChain::Core::TypedTool(SearchArgs)
+  def name : String; "search"; end
+  def description : String; "Recherche sur le web"; end
+  def execute(args : SearchArgs) : String
+    "Résultat pour \#{args.query} : Crystal 1.18 est disponible."
+  end
+end
+
+tools = LangChain::Core::ToolRegistry.new
+tools.register(SearchTool.new)
+
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini"),
+  tools: tools,
+  history: LangChain::Memory::WindowBufferMemory.new(k: 5)
+)
+
+reponse = agent.run("Quelle est la dernière version de Crystal ?")
+puts reponse.content
+```
+
+## Exemples & Benchmarks
+
+- **Exemples exécutables** : découvrez les 8 exemples prêts à l'emploi dans [`examples/`](examples/).
+- **Benchmarks chiffrés** : mesures de débit, latence et overhead publiées dans [`benchmarks/README.md`](benchmarks/README.md).
 
 ## Feuille de Route
 
-Le projet suit la feuille de route définie dans [migration.md](migration.md) :
+Le projet suit la feuille de route détaillée dans [implementation.md](implementation.md) :
 - [x] Initialisation du Shard & Spécifications architecturales
-- [x] Phase 0 : Cœur & Contrats Typés (`Messages`, `Prompts`, `Runnable`, `Parsers`)
-- [x] Phase 1 : Modèles & Fournisseurs (`OpenAI`, `Ollama`, `Anthropic`)
-- [ ] Phase 2 : Outils & Structured Output (`ToolRegistry`, Macros, JSON Schema)
-- [ ] Phase 3 : RAG & Découpage Documentaire (`Splitters`, `Embeddings`, `InMemoryVectorStore`)
-- [ ] Phase 4 : Agents Autonomes & Orchestration (`ToolCallingAgent`, boucle ReAct, Middlewares, MCP)
-- [ ] Phase 5 : Documentation, Tests & Écosystème
+- [x] Phase 0 : Cœur & Contrats Typés (`Messages`, `Prompts`, `Runnable`, `Parsers`) — *44 specs*
+- [x] Phase 1 : Modèles & Fournisseurs (`OpenAI`, `Ollama`, `Anthropic`, `ClientPool`, SSE) — *69 specs*
+- [x] Phase 2 : Outils & Structured Output (`TypedTool`, `WithJsonSchema`, `ToolRegistry`) — *84 specs*
+- [x] Phase 3 : RAG & Découpage Documentaire (`Splitters`, `Embeddings`, `InMemoryVectorStore`) — *109 specs*
+- [x] Phase 4 : Agents Autonomes & Orchestration (`ToolCallingAgent`, boucle ReAct, Middlewares, MCP) — *123 specs*
+- [x] Phase 5 : Documentation, Exemples (8 exemples) & Benchmarks chiffrés
 
 ## Licence
 

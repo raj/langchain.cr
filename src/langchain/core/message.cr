@@ -81,6 +81,10 @@ module LangChain::Core
     getter delta_content : String
     getter tool_call_chunks : Array(ToolCallChunk)?
 
+    def content : String
+      @delta_content
+    end
+
     def initialize(@delta_content : String, @tool_call_chunks : Array(ToolCallChunk)? = nil)
     end
 
