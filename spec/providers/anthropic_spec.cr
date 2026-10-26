@@ -1,0 +1,172 @@
+require "../spec_helper"
+require "./support/stub_server"
+
+module LangChain::Providers
+  describe AnthropicChatModel do
+    it "extrait le message système vers le champ dédié" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion("Bonjour !")
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "test", base_url: server.base_url)
+      msgs = [] of Core::Message
+      msgs << Core::SystemMessage.new("Sois bref.")
+      msgs << Core::HumanMessage.new("salut")
+      ai = model.invoke(msgs)
+
+      ai.content.should eq("Bonjour !")
+      server.last_path.should eq("/v1/messages")
+      payload = JSON.parse(server.last_body)
+      payload["system"].as_s.should eq("Sois bref.")
+      payload["messages"].as_a.size.should eq(1)
+      payload["messages"][0]["role"].as_s.should eq("user")
+      payload["max_tokens"].as_i.should eq(4096)
+      server.close
+    end
+
+    it "utilise les en-têtes x-api-key et anthropic-version" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "sk-ant-test", base_url: server.base_url)
+      model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+
+      server.last_headers["x-api-key"].should eq("sk-ant-test")
+      server.last_headers["anthropic-version"].should eq("2023-06-01")
+      server.close
+    end
+
+    it "convertit les tool_calls vers des blocs tool_use (input en objet)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      tc = Core::ToolCall.new("toolu_1", "weather", %q({"city": "Paris"}))
+      msgs = [] of Core::Message
+      msgs << Core::HumanMessage.new("météo ?")
+      msgs << Core::AIMessage.new("je regarde", tool_calls: [tc])
+      msgs << Core::ToolMessage.new("20°C", tool_call_id: "toolu_1", name: "weather")
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.invoke(msgs)
+
+      sent = JSON.parse(server.last_body)["messages"].as_a
+      # assistant : blocs text + tool_use
+      assistant = sent[1]
+      assistant["role"].as_s.should eq("assistant")
+      blocks = assistant["content"].as_a
+      blocks[0]["type"].as_s.should eq("text")
+      blocks[1]["type"].as_s.should eq("tool_use")
+      blocks[1]["input"]["city"].as_s.should eq("Paris") # objet, pas chaîne
+      # résultat d'outil : bloc tool_result dans un message user
+      result = sent[2]
+      result["role"].as_s.should eq("user")
+      result["content"][0]["type"].as_s.should eq("tool_result")
+      result["content"][0]["tool_use_id"].as_s.should eq("toolu_1")
+      server.close
+    end
+
+    it "parse les blocs tool_use de la réponse en ToolCall" do
+      response = {
+        "content" => [
+          {"type" => "text", "text" => "Je vérifie."},
+          {"type" => "tool_use", "id" => "toolu_9", "name" => "weather",
+           "input" => {"city" => "Lyon"}},
+        ],
+        "usage" => {"input_tokens" => 12, "output_tokens" => 8},
+      }.to_json
+      server = StubLLMServer.new do |context|
+        context.response.print response
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      ai = model.invoke([Core::HumanMessage.new("météo ?")] of Core::Message)
+
+      ai.content.should eq("Je vérifie.")
+      ai.has_tool_calls?.should be_true
+      tc = ai.tool_calls.not_nil!.first
+      tc.id.should eq("toolu_9")
+      tc.name.should eq("weather")
+      tc.arguments.should eq(%q({"city":"Lyon"}))
+      ai.usage.not_nil!.total_tokens.should eq(20)
+      server.close
+    end
+
+    it "convertit les schémas d'outils au format Anthropic" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      bound = model.bind_tools([EchoTool.new])
+      (Core::PromptTemplate.from_template("{q}") | bound).invoke({"q" => "go"})
+
+      tools = JSON.parse(server.last_body)["tools"].as_a
+      tools[0]["name"].as_s.should eq("echo")
+      tools[0]["input_schema"]["type"].as_s.should eq("object")
+      server.close
+    end
+
+    it "stream les text_delta et input_json_delta, et fusionne les tool_calls" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << anthropic_sse_event({"type" => "message_start"})
+        context.response << anthropic_sse_event({"type" => "content_block_start", "index" => 0,
+                                                 "content_block" => {"type" => "text", "text" => ""}})
+        context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
+                                                 "delta" => {"type" => "text_delta", "text" => "Il fait "}})
+        context.response.flush
+        context.response << anthropic_sse_event({"type" => "content_block_start", "index" => 1,
+                                                 "content_block" => {"type" => "tool_use", "id" => "toolu_1",
+                                                                     "name" => "weather"}})
+        context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 1,
+                                                 "delta" => {"type" => "input_json_delta", "partial_json" => %q({"city)}})
+        context.response.flush
+        context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 1,
+                                                 "delta" => {"type" => "input_json_delta", "partial_json" => %q(": "Paris"})}})
+        context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
+                                                 "delta" => {"type" => "text_delta", "text" => "beau"}})
+        context.response << anthropic_sse_event({"type" => "message_stop"})
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      text_chunks = [] of String
+      tool_chunks = [] of Core::ToolCallChunk
+
+      final = model.stream([Core::HumanMessage.new("météo ?")] of Core::Message) do |chunk|
+        if tcs = chunk.tool_call_chunks
+          tool_chunks.concat(tcs)
+        else
+          text_chunks << chunk.delta_content
+        end
+      end
+
+      text_chunks.join.should eq("Il fait beau")
+      final.content.should eq("Il fait beau")
+      final.has_tool_calls?.should be_true
+      tc = final.tool_calls.not_nil!.first
+      tc.id.should eq("toolu_1")
+      tc.name.should eq("weather")
+      tc.arguments.should eq(%q({"city": "Paris"}))
+      # le fragment initial porte id + name (utile aux consommateurs)
+      first_tool_chunk = tool_chunks.first
+      first_tool_chunk.id.should eq("toolu_1")
+      first_tool_chunk.name.should eq("weather")
+      server.close
+    end
+
+    it "lève AuthenticationError sur 401" do
+      server = StubLLMServer.new do |context|
+        context.response.status_code = 401
+        context.response.print "invalid x-api-key"
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "bad", base_url: server.base_url)
+      expect_raises(Errors::AuthenticationError) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.close
+    end
+  end
+end

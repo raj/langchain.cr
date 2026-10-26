@@ -38,6 +38,15 @@ require "./langchain/core/output_parsers/base_parser"
 require "./langchain/core/output_parsers/string_parser"
 require "./langchain/core/output_parsers/json_parser"
 
+# Fournisseurs (providers)
+require "./langchain/providers/client_pool"
+require "./langchain/providers/sse_reader"
+require "./langchain/providers/openai_compatible/client"
+require "./langchain/providers/openai_compatible/chat_model"
+require "./langchain/providers/openai/chat_model"
+require "./langchain/providers/ollama/chat_model"
+require "./langchain/providers/anthropic/chat_model"
+
 module LangChain
 end
 

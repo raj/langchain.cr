@@ -58,7 +58,7 @@ Lancez la suite de tests : `crystal spec`.
 Le projet suit la feuille de route définie dans [migration.md](migration.md) :
 - [x] Initialisation du Shard & Spécifications architecturales
 - [x] Phase 0 : Cœur & Contrats Typés (`Messages`, `Prompts`, `Runnable`, `Parsers`)
-- [ ] Phase 1 : Modèles & Fournisseurs (`OpenAI`, `Ollama`, `Anthropic`)
+- [x] Phase 1 : Modèles & Fournisseurs (`OpenAI`, `Ollama`, `Anthropic`)
 - [ ] Phase 2 : Outils & Structured Output (`ToolRegistry`, Macros, JSON Schema)
 - [ ] Phase 3 : RAG & Découpage Documentaire (`Splitters`, `Embeddings`, `InMemoryVectorStore`)
 - [ ] Phase 4 : Agents Autonomes & Orchestration (`ToolCallingAgent`, boucle ReAct, Middlewares, MCP)

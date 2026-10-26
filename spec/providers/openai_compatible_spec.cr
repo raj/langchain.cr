@@ -1,0 +1,232 @@
+require "../spec_helper"
+require "./support/stub_server"
+
+module LangChain::Providers
+  describe OpenAICompatibleChatModel do
+    it "invoque et parse la réponse (contenu + usage)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion("Bonjour le monde")
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "test", base_url: server.base_url)
+      ai = model.invoke([Core::HumanMessage.new("salut")] of Core::Message)
+
+      ai.content.should eq("Bonjour le monde")
+      ai.usage.not_nil!.total_tokens.should eq(15)
+      server.last_path.should eq("/chat/completions")
+      server.last_authorization.should eq("Bearer test")
+      payload = JSON.parse(server.last_body)
+      payload["model"].as_s.should eq("gpt-4o-mini")
+      payload["stream"].as_bool.should be_false
+      payload["temperature"].as_f.should eq(0.7)
+      server.close
+    end
+
+    it "invoque via le contrat LCEL (PromptValue)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion("ok")
+      end.start
+
+      prompt = Core::PromptTemplate.from_template("Traduis : {texte}")
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      chain = prompt | model | Core::StringOutputParser.new
+
+      chain.invoke({"texte" => "hello"}).should eq("ok")
+      JSON.parse(server.last_body)["messages"][0]["content"].as_s.should eq("Traduis : hello")
+      server.close
+    end
+
+    it "parse les tool_calls de la réponse" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_tool_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      ai = model.invoke([Core::HumanMessage.new("météo ?")] of Core::Message)
+
+      ai.has_tool_calls?.should be_true
+      tc = ai.tool_calls.not_nil!.first
+      tc.id.should eq("call_1")
+      tc.name.should eq("weather")
+      tc.arguments.should eq(%q({"city": "Paris"}))
+      server.close
+    end
+
+    it "sérialise la conversation complète vers le format OpenAI" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      tc = Core::ToolCall.new("call_1", "weather", "{}")
+      msgs = [] of Core::Message
+      msgs << Core::SystemMessage.new("sois bref")
+      msgs << Core::HumanMessage.new("météo Paris ?")
+      msgs << Core::AIMessage.new("", tool_calls: [tc])
+      msgs << Core::ToolMessage.new("20°C", tool_call_id: "call_1", name: "weather")
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      model.invoke(msgs)
+
+      sent = JSON.parse(server.last_body)["messages"].as_a
+      sent[0]["role"].as_s.should eq("system")
+      sent[1]["role"].as_s.should eq("user")
+      sent[2]["tool_calls"][0]["id"].as_s.should eq("call_1")
+      sent[3]["role"].as_s.should eq("tool")
+      sent[3]["tool_call_id"].as_s.should eq("call_1")
+      server.close
+    end
+
+    it "injecte les outils liés au format OpenAI" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      bound = model.bind_tools([EchoTool.new])
+      bound.should_not be(model)
+
+      prompt = Core::PromptTemplate.from_template("{q}")
+      (prompt | bound).invoke({"q" => "go"})
+
+      tools = JSON.parse(server.last_body)["tools"].as_a
+      tools[0]["type"].as_s.should eq("function")
+      tools[0]["function"]["name"].as_s.should eq("echo")
+      tools[0]["function"]["parameters"]["type"].as_s.should eq("object")
+      # le modèle d'origine n'a pas été muté
+      JSON.parse(server.last_body)["tools"]?.should_not be_nil
+      server.close
+    end
+
+    it "lève AuthenticationError sur 401 sans retry" do
+      server = StubLLMServer.new do |context|
+        context.response.status_code = 401
+        context.response.print "unauthorized"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "bad", base_url: server.base_url)
+      expect_raises(Errors::AuthenticationError) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.request_count.should eq(1)
+      server.close
+    end
+
+    it "retente les 429 en respectant Retry-After puis réussit" do
+      attempts = 0
+      server = StubLLMServer.new do |context|
+        attempts += 1
+        if attempts <= 2
+          context.response.status_code = 429
+          context.response.headers["Retry-After"] = "0.01"
+          context.response.print "rate limited"
+        else
+          context.response.print openai_completion("enfin")
+        end
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      ai = model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      ai.content.should eq("enfin")
+      server.request_count.should eq(3)
+      server.close
+    end
+
+    it "lève RateLimitError après épuisement des retries" do
+      server = StubLLMServer.new do |context|
+        context.response.status_code = 429
+        context.response.headers["Retry-After"] = "0.01"
+        context.response.print "rate limited"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::RateLimitError) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      # 3 tentatives au total (max_retries par défaut)
+      server.request_count.should eq(3)
+      server.close
+    end
+
+    it "réutilise la connexion keep-alive du pool" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      3.times { model.invoke([Core::HumanMessage.new("x")] of Core::Message) }
+
+      server.request_count.should eq(3)
+      server.connection_count.should eq(1) # une seule connexion TCP pour 3 requêtes
+      server.close
+    end
+
+    it "stream le texte et fusionne les tool_calls par index" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "Il fait "})
+        context.response.flush
+        context.response << openai_sse_event({"tool_calls" => [
+          {"index" => 0, "id" => "call_1", "type" => "function",
+           "function" => {"name" => "weather", "arguments" => ""}},
+        ]})
+        context.response.flush
+        context.response << openai_sse_event({"tool_calls" => [
+          {"index" => 0, "function" => {"arguments" => %q({"city)}},
+        ]})
+        context.response.flush
+        context.response << openai_sse_event({"tool_calls" => [
+          {"index" => 0, "function" => {"arguments" => %q(": "Paris"})}},
+        ]})
+        context.response.flush
+        context.response << openai_sse_event({"content" => "beau"})
+        context.response.flush
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      text_chunks = [] of String
+      tool_chunks = [] of Core::ToolCallChunk
+
+      final = model.stream([Core::HumanMessage.new("météo ?")] of Core::Message) do |chunk|
+        if tcs = chunk.tool_call_chunks
+          tool_chunks.concat(tcs)
+        else
+          text_chunks << chunk.delta_content
+        end
+      end
+
+      text_chunks.join.should eq("Il fait beau")
+      tool_chunks.size.should eq(3)
+
+      final.content.should eq("Il fait beau")
+      final.has_tool_calls?.should be_true
+      tc = final.tool_calls.not_nil!.first
+      tc.id.should eq("call_1")
+      tc.name.should eq("weather")
+      tc.arguments.should eq(%q({"city": "Paris"}))
+      server.close
+    end
+
+    it "borne la concurrence de batch à max_concurrency (bout en bout)" do
+      current = 0
+      peak = 0
+      server = StubLLMServer.new do |context|
+        current += 1
+        peak = current if current > peak
+        sleep 30.milliseconds
+        current -= 1
+        context.response.print openai_completion("ok")
+      end.start
+
+      prompt = Core::PromptTemplate.from_template("q{n}")
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      chain = prompt | model | Core::StringOutputParser.new
+      inputs = (1..10).map { |n| {"n" => n.to_s} of String => String }
+
+      results = chain.batch(inputs, Core::RunnableConfig.new(max_concurrency: 2))
+      results.should eq(["ok"] * 10)
+      peak.should be <= 2
+      server.close
+    end
+  end
+end
