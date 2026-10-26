@@ -1,0 +1,212 @@
+require "../spec_helper"
+require "../support/echo_model"
+
+struct CalculatorArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter a : Int32
+  @[JSON::Field(description: "Second nombre à additionner")]
+  getter b : Int32
+end
+
+class CalculatorTool < LangChain::Core::TypedTool(CalculatorArgs)
+  def name : String
+    "calculator"
+  end
+
+  def description : String
+    "Additionne deux nombres."
+  end
+
+  def execute(args : CalculatorArgs) : String
+    (args.a + args.b).to_s
+  end
+end
+
+struct SearchArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter query : String
+  getter limit : Int32 = 5
+  getter verbose : Bool?
+end
+
+class SearchTool < LangChain::Core::TypedTool(SearchArgs)
+  def name : String
+    "search"
+  end
+
+  def description : String
+    "Recherche documentaire."
+  end
+
+  def execute(args : SearchArgs) : String
+    "#{args.query} (#{args.limit}, verbose=#{args.verbose.inspect})"
+  end
+end
+
+struct Address
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter city : String
+end
+
+struct PersonArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter name : String
+  getter address : Address
+end
+
+class ExplodingTool < LangChain::Core::Tool
+  def name : String
+    "boom"
+  end
+
+  def description : String
+    "Échoue systématiquement."
+  end
+
+  def parameters_schema : JSON::Any
+    JSON.parse(%q({"type": "object", "properties": {}}))
+  end
+
+  def call(args_json : String) : String
+    raise RuntimeError.new("kaboom")
+  end
+end
+
+struct WeatherReport
+  include JSON::Serializable
+  getter city : String
+  getter temperature : Int32
+end
+
+module LangChain::Core
+  describe WithJsonSchema do
+    it "génère un schéma object avec propriétés typées" do
+      schema = CalculatorArgs.json_schema
+      schema["type"].as_s.should eq("object")
+
+      a = schema["properties"]["a"]
+      a["type"].as_s.should eq("integer")
+
+      b = schema["properties"]["b"]
+      b["type"].as_s.should eq("integer")
+      b["description"].as_s.should eq("Second nombre à additionner")
+    end
+
+    it "marque required uniquement les ivar obligatoires" do
+      schema = SearchArgs.json_schema
+      required = schema["required"].as_a.map(&.as_s)
+      required.should contain("query")
+      required.should_not contain("limit")   # valeur par défaut
+      required.should_not contain("verbose") # nilable
+    end
+
+    it "mappe Bool et laisse les types non mappés en schéma libre" do
+      schema = SearchArgs.json_schema
+      schema["properties"]["verbose"]["type"].as_s.should eq("boolean")
+    end
+
+    it "génère récursivement les schémas imbriqués" do
+      schema = PersonArgs.json_schema
+      address = schema["properties"]["address"]
+      address["type"].as_s.should eq("object")
+      address["properties"]["city"]["type"].as_s.should eq("string")
+      schema["required"].as_a.map(&.as_s).should contain("address")
+    end
+  end
+
+  describe TypedTool do
+    it "expose le schéma OpenAI complet" do
+      tool = CalculatorTool.new
+      schema = tool.to_openai_schema
+      schema["type"].as_s.should eq("function")
+      schema["function"]["name"].as_s.should eq("calculator")
+      schema["function"]["description"].as_s.should eq("Additionne deux nombres.")
+      schema["function"]["parameters"]["properties"]["a"]["type"].as_s.should eq("integer")
+    end
+
+    it "désérialise les arguments et exécute" do
+      CalculatorTool.new.call(%({"a": 2, "b": 40})).should eq("42")
+      SearchTool.new.call(%({"query": "crystal", "verbose": true}))
+        .should eq("crystal (5, verbose=true)")
+    end
+
+    it "lève ToolExecutionError sur arguments invalides" do
+      expect_raises(Errors::ToolExecutionError, /Arguments invalides pour l'outil 'calculator'/) do
+        CalculatorTool.new.call(%({"a": "pas un int", "b": 1}))
+      end
+    end
+
+    it "supporte TypedLambdaTool via DSL" do
+      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche rapide") do |args|
+        "result: #{args.query}"
+      end
+      tool.name.should eq("quick_search")
+      tool.call(%({"query": "crystal-lang"})).should eq("result: crystal-lang")
+    end
+
+    it "supporte LambdaTool direct" do
+      tool = LambdaTool.new("raw_tool", "Outil brut") do |raw|
+        "echo: #{raw}"
+      end
+      tool.call(%({"hello": "world"})).should eq("echo: {\"hello\": \"world\"}")
+    end
+  end
+
+  describe ToolRegistry do
+    it "enregistre, cherche et exécute" do
+      registry = ToolRegistry.new
+      registry.register(CalculatorTool.new).register(SearchTool.new)
+
+      registry.size.should eq(2)
+      registry.has_tool?("calculator").should be_true
+      registry["search"].should be_a(SearchTool)
+      registry.execute("calculator", %({"a": 20, "b": 22})).should eq("42")
+    end
+
+    it "lève ToolNotFoundError pour un outil inconnu" do
+      expect_raises(Errors::ToolNotFoundError, /Tool not found: mystere/) do
+        ToolRegistry.new.execute("mystere", "{}")
+      end
+    end
+
+    it "normalise les erreurs d'exécution en ToolExecutionError" do
+      registry = ToolRegistry.new.register(ExplodingTool.new)
+      expect_raises(Errors::ToolExecutionError, /kaboom/) do
+        registry.execute("boom", "{}")
+      end
+    end
+  end
+
+  describe StructuredOutputRunnable do
+    it "extrait un type métier en fin de chaîne LCEL" do
+      prompt = PromptTemplate.from_template("{json}")
+      structured = StructuredOutputRunnable(WeatherReport).new(EchoModel.new)
+      chain = prompt | structured
+
+      report = chain.invoke({"json" => %({"city": "Paris", "temperature": 20})})
+      report.city.should eq("Paris")
+      report.temperature.should eq(20)
+    end
+
+    it "assainit les clôtures Markdown" do
+      structured = StructuredOutputRunnable(WeatherReport).new(EchoModel.new)
+      value = StringPromptValue.new("```json\n{\"city\": \"Lyon\", \"temperature\": 15}\n```")
+      structured.invoke(value).city.should eq("Lyon")
+    end
+
+    it "lève OutputParserError sur une réponse non conforme" do
+      structured = StructuredOutputRunnable(WeatherReport).new(EchoModel.new)
+      expect_raises(Errors::OutputParserError, /n'est pas un .* valide/) do
+        structured.invoke(StringPromptValue.new("je ne parle pas JSON"))
+      end
+    end
+  end
+end

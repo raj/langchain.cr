@@ -1,19 +1,5 @@
 require "../spec_helper"
-
-# Modèle factice conformément au contrat LCEL §2.4 (Input = PromptValue).
-class EchoModel < LangChain::Core::BaseChatModel
-  def invoke(input : LangChain::Core::PromptValue, config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
-    LangChain::Core::AIMessage.new(input.to_string)
-  end
-
-  def stream(messages : Array(LangChain::Core::Message), &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
-    raise NotImplementedError.new("stream non supporté par EchoModel")
-  end
-
-  def bind_tools(tools : Array(LangChain::Core::Tool)) : LangChain::Core::BaseChatModel
-    self
-  end
-end
+require "../support/echo_model"
 
 # Runnable qui trace la config reçue.
 class ConfigSpy

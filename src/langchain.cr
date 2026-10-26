@@ -18,8 +18,12 @@ require "./langchain/core/token_usage"
 require "./langchain/core/tool_call"
 require "./langchain/core/message"
 
-# Cœur : outils (contrat de base)
+# Cœur : outils (contrat de base + DSL typé + registre)
 require "./langchain/core/tools/base_tool"
+require "./langchain/core/tools/json_schema"
+require "./langchain/core/tools/typed_tool"
+require "./langchain/core/tools/tool_registry"
+require "./langchain/core/tools/dsl"
 
 # Cœur : runnables (LCEL)
 require "./langchain/core/runnables/config"
@@ -37,6 +41,7 @@ require "./langchain/core/prompts/chat_prompt_template"
 require "./langchain/core/output_parsers/base_parser"
 require "./langchain/core/output_parsers/string_parser"
 require "./langchain/core/output_parsers/json_parser"
+require "./langchain/core/output_parsers/serializable_parser"
 
 # Fournisseurs (providers)
 require "./langchain/providers/client_pool"

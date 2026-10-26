@@ -1,4 +1,5 @@
 require "../spec_helper"
+require "../support/echo_model"
 
 struct WeatherReport
   include JSON::Serializable
@@ -49,23 +50,7 @@ describe LangChain::Core::JsonOutputParser do
   it "se compose en fin de chaîne LCEL" do
     # Le modèle factice renvoie le texte du prompt tel quel : on y injecte du JSON.
     prompt = LangChain::Core::PromptTemplate.from_template("{json}")
-    model = EchoModelForParsers.new
-    chain = prompt | model | LangChain::Core::JsonOutputParser(WeatherReport).new
+    chain = prompt | EchoModel.new | LangChain::Core::JsonOutputParser(WeatherReport).new
     chain.invoke({"json" => %({"city": "Nantes", "temperature": 18})}).city.should eq("Nantes")
-  end
-end
-
-# Modèle factice local (répond le prompt en clair).
-class EchoModelForParsers < LangChain::Core::BaseChatModel
-  def invoke(input : LangChain::Core::PromptValue, config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
-    LangChain::Core::AIMessage.new(input.to_string)
-  end
-
-  def stream(messages : Array(LangChain::Core::Message), &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
-    raise NotImplementedError.new("stream non supporté")
-  end
-
-  def bind_tools(tools : Array(LangChain::Core::Tool)) : LangChain::Core::BaseChatModel
-    self
   end
 end
