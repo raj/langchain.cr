@@ -86,4 +86,4 @@ données). Limitez le périmètre (répertoire dédié, base jetable), et inspec
 la description des outils avant de les enregistrer. Les middlewares du
 tutoriel 5 (`before_step`) permettent d'auditer chaque appel avant exécution.
 
-**Précédent** : [Tutoriel 7](tutorial_07.md) · **Retour au README** : [README.md](README.md)
+**Précédent** : [Tutoriel 7](tutorial_07_fr.md) · **Retour au README** : [README.md](README.md)

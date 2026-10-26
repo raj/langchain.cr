@@ -1,0 +1,102 @@
+# Tutorial 3 — Typed LCEL chains (`prompt | model | parser`)
+
+> **Goal**: compose a pipeline verified **at compile time**.
+> **Reference file**: [`examples/03_lcel_chain.cr`](examples/03_lcel_chain.cr)
+> **Prerequisites**: Tutorials 1 and 2. An `OPENAI_API_KEY` for live calls — chain validation itself is immediate and offline.
+
+```bash
+crystal run examples/03_lcel_chain.cr
+```
+
+---
+
+## 1. The LCEL idea, Crystal-style
+
+In Python, LangChain composes with the `|` operator over loose types.
+In Crystal, every link is a `Runnable(Input, Output)` and the `|` operator
+only compiles **if the left-hand output exactly matches the right-hand
+input**:
+
+```
+Hash(String, String) ──▶ PromptValue ──▶ AIMessage ──▶ String
+      PromptTemplate        (contract)       Model       Parser
+```
+
+A mistake in link ordering is a **compile-time error**, not a production
+incident.
+
+## 2. The code, step by step
+
+```crystal
+prompt = LangChain::Core::PromptTemplate.from_template(
+  "Translate the following expression into Spanish, Italian and Japanese: {expression}"
+)
+
+model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: api_key)
+parser = LangChain::Core::StringOutputParser.new
+
+chain = prompt | model | parser
+```
+
+- **`PromptTemplate`**: `{name}` variables are substituted in a **single
+  pass** (a value containing `{other_var}` is never re-substituted). A missing
+  declared variable raises a clear `ArgumentError`. Its LCEL contract is
+  `Runnable(Hash(String, String), PromptValue)`.
+- **The `PromptValue` pivot**: templates produce subtypes
+  (`StringPromptValue`, `ChatPromptValue`) but expose the abstract
+  `PromptValue` type — this shared contract is what allows piping into the
+  model (Crystal generics are invariant; a precise subtype would break
+  composition).
+- **`StringOutputParser`**: `Runnable(AIMessage, String)`, returns `content`
+  as-is.
+
+Invocation:
+
+```crystal
+result = chain.invoke({"expression" => "Hello world"})
+```
+
+The input is the prompt's `Hash` — the whole chain's typing flows from there.
+
+## 3. Other useful links
+
+| Link | Signature | Role |
+|---|---|---|
+| `ChatPromptTemplate` | `Hash → PromptValue` | multi-role templates (system/user/assistant) |
+| `LambdaRunnable(I, O)` | any | free function: `LambdaRunnable(AIMessage, Int32).new(&.content.size)` |
+| `JsonOutputParser(T)` | `AIMessage → T` | parses content as typed JSON |
+| `VectorRetriever` | `String → Array(Document)` | head of a RAG chain (tutorial 7) |
+
+```crystal
+chat = LangChain::Core::ChatPromptTemplate.from_messages([
+  {LangChain::Core::MessageRole::System, "You are a translator."},
+  {LangChain::Core::MessageRole::User,   "{text}"},
+])
+counter = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, Int32).new(&.content.size)
+
+length = chat | model | counter   # Hash → Int32, verified at compile time
+```
+
+## 4. Parallel execution: `batch`
+
+Every `Runnable` inherits `batch`, with **bounded** concurrency:
+
+```crystal
+results = chain.batch(
+  [{"expression" => "Hello"}, {"expression" => "Thanks"}, {"expression" => "Goodbye"}],
+  LangChain::Core::RunnableConfig.new(max_concurrency: 3)
+)
+```
+
+Results keep input order; if one call fails, the first exception (by index)
+is raised once the whole batch completes — without ever blocking or killing
+the other calls.
+
+## 5. Going further
+
+- Configs (`tags`, `metadata`, `max_concurrency`, `timeout`) propagate along
+  the chain via `invoke`'s second argument.
+- Try swapping two links: `model | prompt` does not compile — exactly the
+  safety net you want.
+
+**Previous**: [Tutorial 2](tutorial_02_en.md) · **Next**: [Tutorial 4 — Structured Output](tutorial_04_en.md)

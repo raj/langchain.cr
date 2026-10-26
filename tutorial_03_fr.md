@@ -99,4 +99,4 @@ bloquer ni tuer les autres appels.
 - Essayez d'inverser deux maillons : `model | prompt` ne compile pas — c'est
   exactement le garde-fou recherché.
 
-**Précédent** : [Tutoriel 2](tutorial_02.md) · **Suivant** : [Tutoriel 4 — Structured Output](tutorial_04.md)
+**Précédent** : [Tutoriel 2](tutorial_02_fr.md) · **Suivant** : [Tutoriel 4 — Structured Output](tutorial_04_fr.md)

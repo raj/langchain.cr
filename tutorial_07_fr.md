@@ -136,4 +136,4 @@ Crystal est un langage de programmation à usage général...
   métier après retrieval.
 - **`add_texts`** / `store.clear` : indexation incrémentale.
 
-**Précédent** : [Tutoriel 6](tutorial_06.md) · **Suivant** : [Tutoriel 8 — MCP](tutorial_08.md)
+**Précédent** : [Tutoriel 6](tutorial_06_fr.md) · **Suivant** : [Tutoriel 8 — MCP](tutorial_08_fr.md)

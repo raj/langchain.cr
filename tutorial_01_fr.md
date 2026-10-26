@@ -88,4 +88,4 @@ Usage des tokens :
 - **Sans clé en attendant** : le mode démo du fichier exemple affiche la configuration sans appeler le réseau.
 - **Erreurs** : `Errors::AuthenticationError` (401), `Errors::RateLimitError` (429 après retries), `Errors::APIError` (autres statuts) — toutes héritent de `Errors::Error`.
 
-**Suivant** : [Tutoriel 2 — le streaming](tutorial_02.md)
+**Suivant** : [Tutoriel 2 — le streaming](tutorial_02_fr.md)

@@ -30,18 +30,20 @@ Consultez le plan d'architecture général dans [migration.md](migration.md) et 
    shards install
    ```
 
-## Tutoriels
+## Tutoriels / Tutorials
 
-Parcourez le shard pas à pas (chaque tutoriel s'appuie sur un exemple exécutable de `examples/`) :
+Parcourez le shard pas à pas — chaque tutoriel s'appuie sur un exemple exécutable de `examples/` :
 
-1. [Dialogue simple avec un modèle de chat](tutorial_01.md)
-2. [Streaming de tokens en temps réel](tutorial_02.md)
-3. [Chaînes LCEL typées (`prompt | model | parser`)](tutorial_03.md)
-4. [Extraction structurée type-safe](tutorial_04.md)
-5. [Agent autonome ReAct avec Tool Calling](tutorial_05.md)
-6. [Modèles 100 % locaux avec Ollama](tutorial_06.md)
-7. [Pipeline RAG complet (in-memory)](tutorial_07.md)
-8. [Outils distants via MCP (Model Context Protocol)](tutorial_08.md)
+| # | Sujet | Français | English |
+|---|---|---|---|
+| 1 | Dialogue simple / Simple chat | [tutorial_01_fr.md](tutorial_01_fr.md) | [tutorial_01_en.md](tutorial_01_en.md) |
+| 2 | Streaming temps réel / Real-time streaming | [tutorial_02_fr.md](tutorial_02_fr.md) | [tutorial_02_en.md](tutorial_02_en.md) |
+| 3 | Chaînes LCEL typées / Typed LCEL chains | [tutorial_03_fr.md](tutorial_03_fr.md) | [tutorial_03_en.md](tutorial_03_en.md) |
+| 4 | Extraction structurée / Structured output | [tutorial_04_fr.md](tutorial_04_fr.md) | [tutorial_04_en.md](tutorial_04_en.md) |
+| 5 | Agent ReAct & outils / ReAct agent & tools | [tutorial_05_fr.md](tutorial_05_fr.md) | [tutorial_05_en.md](tutorial_05_en.md) |
+| 6 | Ollama local / Local Ollama | [tutorial_06_fr.md](tutorial_06_fr.md) | [tutorial_06_en.md](tutorial_06_en.md) |
+| 7 | Pipeline RAG / RAG pipeline | [tutorial_07_fr.md](tutorial_07_fr.md) | [tutorial_07_en.md](tutorial_07_en.md) |
+| 8 | Outils MCP / MCP tools | [tutorial_08_fr.md](tutorial_08_fr.md) | [tutorial_08_en.md](tutorial_08_en.md) |
 
 ## Démarrage rapide
 

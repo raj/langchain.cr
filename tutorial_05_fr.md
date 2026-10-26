@@ -132,4 +132,4 @@ executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Sois fact
 chaine = LangChain::Core::LambdaRunnable(String, String).new(&.upcase) | ...
 ```
 
-**Précédent** : [Tutoriel 4](tutorial_04.md) · **Suivant** : [Tutoriel 6 — Ollama local](tutorial_06.md)
+**Précédent** : [Tutoriel 4](tutorial_04_fr.md) · **Suivant** : [Tutoriel 6 — Ollama local](tutorial_06_fr.md)

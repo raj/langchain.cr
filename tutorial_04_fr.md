@@ -97,4 +97,4 @@ chain  = prompt | model | parser
 - Classification avec champs normalisés (`category`, `confidence`) ;
 - Préparation de données structurées injectées dans des outils (tutoriel 5).
 
-**Précédent** : [Tutoriel 3](tutorial_03.md) · **Suivant** : [Tutoriel 5 — Agents & outils](tutorial_05.md)
+**Précédent** : [Tutoriel 3](tutorial_03_fr.md) · **Suivant** : [Tutoriel 5 — Agents & outils](tutorial_05_fr.md)

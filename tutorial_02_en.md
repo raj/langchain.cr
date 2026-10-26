@@ -1,0 +1,88 @@
+# Tutorial 2 — Real-time token streaming
+
+> **Goal**: display tokens as they are generated, in two different ways.
+> **Reference file**: [`examples/02_streaming_chat.cr`](examples/02_streaming_chat.cr)
+> **Prerequisites**: Tutorial 1. An `OPENAI_API_KEY` for live network calls.
+
+```bash
+export OPENAI_API_KEY=sk-...
+crystal run examples/02_streaming_chat.cr
+```
+
+---
+
+## 1. Why two streaming modes?
+
+`langchain.cr` offers two ways to consume the same SSE stream:
+
+1. **Block-based** (`stream`) — synchronous-looking, ideal for CLIs: each
+   fragment arrives in a block, and the method returns the fully reassembled
+   response at the end.
+2. **CSP channel** (`stream_channel`) — a producer in a fiber, consumed
+   whenever you like: the right fit for web UIs or multiplexing streams.
+
+Neither ever blocks the main thread: network I/O runs on the Crystal fiber
+event loop.
+
+## 2. Mode 1 — block-based streaming
+
+```crystal
+full_response = model.stream(messages) do |chunk|
+  print chunk.content
+  STDOUT.flush
+end
+```
+
+- each `chunk` is a `Core::AIMessageChunk`; `chunk.content` is the text
+  fragment of this turn;
+- if the model streams tool calls, the corresponding fragments arrive in
+  `chunk.tool_call_chunks` and are **merged by index**: the returned
+  `AIMessage` carries complete, ready-to-use `tool_calls`;
+- the return value is the full `AIMessage` (content + tool_calls).
+
+## 3. Mode 2 — channel-based streaming
+
+```crystal
+channel = model.stream_channel(messages)
+while chunk = channel.receive?
+  print chunk.content
+  STDOUT.flush
+end
+```
+
+`receive?` returns `nil` when the channel is **closed** — that is the
+end-of-stream signal (whether normal *or* caused by an error: in that case
+the exception is logged and the channel closes cleanly, the process does not
+crash).
+
+## 4. Expected output
+
+```
+== 1. Block-based streaming (real-time iterator) ==
+On the edge of a reef lived a proud crab, who one day found a pearl...
+Full response reassembled (312 bytes).
+
+== 2. Streaming via Crystal Channel (CSP producer/consumer) ==
+...
+Channel closed.
+```
+
+## 5. Under the hood
+
+- The provider opens a `POST /chat/completions` request with `"stream": true`
+  and parses the `text/event-stream` stream line by line (`SSEReader`).
+- Tool call fragments arrive split (the `id` and `name` on the first
+  fragment, arguments concatenated fragment by fragment) —
+  `OpenAICompatibleChatModel#stream` reassembles them before building the
+  final `AIMessage`.
+- On the Anthropic side, `AnthropicChatModel#stream` translates the
+  `text_delta` / `input_json_delta` events behind the same interface:
+  **consumer code does not change by one byte** across providers.
+
+## 6. Going further
+
+- Aggregate chunks manually: `chunk1 + chunk2` (the `+` operator on
+  `AIMessageChunk` concatenates content and tool fragments).
+- Combine with tutorial 5: an agent that streams its reasoning.
+
+**Previous**: [Tutorial 1](tutorial_01_en.md) · **Next**: [Tutorial 3 — LCEL](tutorial_03_en.md)

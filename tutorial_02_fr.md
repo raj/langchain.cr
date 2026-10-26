@@ -85,4 +85,4 @@ Canal clos.
   `AIMessageChunk` concatène contenu et fragments d'outils).
 - Combiner avec le tutoriel 5 : un agent qui streame son raisonnement.
 
-**Précédent** : [Tutoriel 1](tutorial_01.md) · **Suivant** : [Tutoriel 3 — LCEL](tutorial_03.md)
+**Précédent** : [Tutoriel 1](tutorial_01_fr.md) · **Suivant** : [Tutoriel 3 — LCEL](tutorial_03_fr.md)

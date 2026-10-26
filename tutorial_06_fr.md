@@ -50,7 +50,7 @@ vecteur = embeddings.embed_query("la concurrence par fibers")
 - `embed_documents(texts)` — pour indexer un corpus (envoi en lot) ;
 - `dimensions:` optionnel pour tronquer (`nomic-embed-text` supporte la
   réduction dimensionnelle) ;
-- à combiner avec le vector store du [tutoriel 7](tutorial_07.md).
+- à combiner avec le vector store du [tutoriel 7](tutorial_07_fr.md).
 
 Si votre poste expose Ollama ailleurs : `OllamaChatModel.new("llama3.1",
 base_url: "http://192.168.1.10:11434/v1")`.
@@ -74,4 +74,4 @@ model = LangChain::Providers::OllamaChatModel.new("llama3.1")
 model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: ENV["OPENAI_API_KEY"])
 ```
 
-**Précédent** : [Tutoriel 5](tutorial_05.md) · **Suivant** : [Tutoriel 7 — RAG](tutorial_07.md)
+**Précédent** : [Tutoriel 5](tutorial_05_fr.md) · **Suivant** : [Tutoriel 7 — RAG](tutorial_07_fr.md)

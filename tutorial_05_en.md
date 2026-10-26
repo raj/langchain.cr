@@ -1,0 +1,134 @@
+# Tutorial 5 — Autonomous ReAct agent with Tool Calling
+
+> **Goal**: give the model tools to call and let it loop until the final answer.
+> **Reference file**: [`examples/05_tool_calling_agent.cr`](examples/05_tool_calling_agent.cr)
+> **Prerequisites**: Tutorials 1-4. An `OPENAI_API_KEY` for execution — tool declaration is verified at compile time.
+
+```bash
+export OPENAI_API_KEY=sk-...
+crystal run examples/05_tool_calling_agent.cr
+```
+
+---
+
+## 1. The three building blocks
+
+1. **A typed tool** (`TypedTool`): the model sees its JSON schema, the call
+   arrives **already deserialized** into a Crystal struct.
+2. **A registry** (`ToolRegistry`): a tool collection plus safe execution.
+3. **The agent** (`ToolCallingAgent`): the ReAct loop — the model requests a
+   tool, the agent runs it, feeds the result back, and repeats.
+
+## 2. Declaring a tool
+
+```crystal
+struct ConversionArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter amount : Float64
+  getter from : String
+  getter to : String
+end
+
+class CurrencyConverterTool < LangChain::Core::TypedTool(ConversionArgs)
+  def name : String
+    "convert_currency"
+  end
+
+  def description : String
+    "Converts an amount between currencies (EUR, USD, JPY, GBP)."
+  end
+
+  def execute(args : ConversionArgs) : String
+    rate = case {args.from.upcase, args.to.upcase}
+           when {"EUR", "USD"} then 1.08
+           when {"USD", "EUR"} then 0.92
+           else                     1.0
+           end
+    "#{(args.amount * rate).round(2)} #{args.to}"
+  end
+end
+```
+
+The schema sent to the model is **generated at compile time** (tutorial 4).
+On the execution side:
+
+- valid arguments → `execute` receives a `ConversionArgs`;
+- invalid JSON or missing field → `Errors::ToolExecutionError` (never a
+  parsing exception leaking into the agent).
+
+For a throwaway tool without a struct: `LambdaTool.new("name", "description") { |args_json| ... }`.
+
+## 3. Assembling the agent
+
+```crystal
+tools = LangChain::Core::ToolRegistry.new
+tools.register(CurrencyConverterTool.new)
+
+memory = LangChain::Memory::WindowBufferMemory.new(k: 6)
+
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: key),
+  tools: tools,
+  history: memory,
+)
+```
+
+## 4. The ReAct loop
+
+```crystal
+answer = agent.run("How much is 150 EUR in USD?")
+puts answer.content
+```
+
+Internal flow:
+
+```
+┌─ iteration 1: model → AIMessage(tool_calls: [convert_currency(150, EUR, USD)])
+│                the agent runs the tool → ToolMessage("162.0 USD")
+├─ iteration 2: the model sees the result → AIMessage("150 EUR equals 162 USD")
+└─ no more tool_calls → final answer returned
+```
+
+Safety nets:
+
+- **`max_iterations`** (default 15): beyond that,
+  `Errors::AgentMaxIterationsError` — a looping agent never spins forever;
+- **`history`**: the `WindowBufferMemory` keeps only the last `k` messages —
+  conversation context persists across `run` calls without blowing up the
+  token window.
+
+```crystal
+agent.run("And in JPY?")   # the model remembers the previous amount
+```
+
+## 5. Middlewares: intercepting each step
+
+```crystal
+class TraceMiddleware < LangChain::Agents::AgentMiddleware
+  def before_step(state : LangChain::Agents::AgentState)
+    puts "[iteration #{state.iteration}] #{state.messages.size} messages"
+  end
+
+  def after_step(state : LangChain::Agents::AgentState, step : LangChain::Core::Message)
+    # logging, business guardrails, latency tracking...
+  end
+end
+
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: model, tools: tools,
+  middlewares: [TraceMiddleware.new] of LangChain::Agents::AgentMiddleware,
+  history: memory,
+)
+```
+
+## 6. The agent as an LCEL chain
+
+`AgentExecutor` wraps the agent as a `Runnable(String, AIMessage)`:
+
+```crystal
+executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Be factual")
+```
+
+**Previous**: [Tutorial 4](tutorial_04_en.md) · **Next**: [Tutorial 6 — local Ollama](tutorial_06_en.md)
