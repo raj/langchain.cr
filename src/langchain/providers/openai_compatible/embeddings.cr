@@ -4,9 +4,11 @@ module LangChain::Providers
   class OpenAICompatibleEmbeddings < RAG::BaseEmbeddings
     property model : String
     property dimensions : Int32?
-    property max_retries : Int32 = 3
+
     getter base_url : String
     getter client : OpenAICompatible::Client
+    # Revue : cf. OpenAICompatibleChatModel — getter seul.
+    getter max_retries : Int32
 
     def initialize(
       @model : String = "text-embedding-3-small",
@@ -14,6 +16,7 @@ module LangChain::Providers
       @base_url : String = "https://api.openai.com/v1",
       @dimensions : Int32? = nil,
       @timeout : Time::Span = 60.seconds,
+      @max_retries : Int32 = 3,
     )
       @client = OpenAICompatible::Client.new(
         URI.parse(@base_url),

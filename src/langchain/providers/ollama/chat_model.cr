@@ -15,6 +15,7 @@ module LangChain::Providers
       top_p : Float64? = nil,
       stop : Array(String)? = nil,
       timeout : Time::Span = 120.seconds,
+      max_retries : Int32 = 3,
     )
       super(
         model,
@@ -24,7 +25,8 @@ module LangChain::Providers
         max_tokens: max_tokens,
         top_p: top_p,
         stop: stop,
-        timeout: timeout
+        timeout: timeout,
+        max_retries: max_retries
       )
     end
   end

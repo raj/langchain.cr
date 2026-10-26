@@ -104,6 +104,8 @@ langchain.cr/
 │       │   │   └── chat_result.cr
 │       │   ├── tools/
 │       │   │   ├── base_tool.cr
+│       │   │   ├── json_schema.cr
+│       │   │   ├── typed_tool.cr
 │       │   │   ├── tool_registry.cr
 │       │   │   └── dsl.cr
 │       │   └── documents/

@@ -1,3 +1,5 @@
+require "log"
+
 module LangChain::Core
   # Contrat LCEL des modèles de langage : `Runnable(PromptValue, AIMessage)`.
   #
@@ -7,6 +9,8 @@ module LangChain::Core
   # messages reste disponible via la surcharge de commodité.
   abstract class BaseChatModel
     include Runnable(PromptValue, AIMessage)
+
+    class_getter logger : Log = Log.for("langchain.cr")
 
     # Le contrat LCEL : l'entrée est un PromptValue (String ou Chat).
     abstract def invoke(input : PromptValue, config : RunnableConfig? = nil) : AIMessage
@@ -22,7 +26,11 @@ module LangChain::Core
     abstract def stream(messages : Array(Message), &block : AIMessageChunk ->) : AIMessage
 
     # Streaming via Channel Crystal (CSP) : producteur/consommateur découplés.
-    # Le canal est fermé à la fin du flux.
+    #
+    # En cas d'erreur du flux, le canal est fermé prématurément (le
+    # consommateur voit simplement la fin du flux) et l'exception est
+    # journalisée — la relancer dans la fiber tuerait le process
+    # (« Unhandled exception in spawn », cf. revue du Sprint 0 sur batch).
     def stream_channel(messages : Array(Message)) : Channel(AIMessageChunk)
       channel = Channel(AIMessageChunk).new
       spawn do
@@ -30,6 +38,8 @@ module LangChain::Core
           stream(messages) do |chunk|
             channel.send(chunk)
           end
+        rescue ex
+          BaseChatModel.logger.error(exception: ex) { "stream_channel : flux interrompu, canal fermé" }
         ensure
           channel.close
         end

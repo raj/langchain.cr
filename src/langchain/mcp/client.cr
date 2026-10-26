@@ -3,7 +3,7 @@ module LangChain::MCP
   # Permet d'intégrer des outils distants ou locaux (stdio / processus fils)
   # directement dans l'écosystème de langchain.cr.
   class Client
-    @next_id = Atomic(Int64).new(1)
+    @next_id = Atomic(Int64).new(0)
     @mutex = Mutex.new
     @process : Process?
 
@@ -30,6 +30,9 @@ module LangChain::MCP
     # en `Core::Tool` exploitables par un agent.
     def list_tools : Array(Core::Tool)
       response = send_request("tools/list", JSON::Any.new(Hash(String, JSON::Any).new))
+      if err = response.error
+        raise Errors::ToolExecutionError.new("Erreur MCP (#{err.code}): #{err.message}")
+      end
       result = response.result || raise Errors::ToolExecutionError.new("Réponse MCP vide pour tools/list")
 
       tools_json = result["tools"]? || raise Errors::ToolExecutionError.new("Clé 'tools' absente de la réponse MCP")

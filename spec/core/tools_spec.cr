@@ -144,6 +144,13 @@ module LangChain::Core
       end
     end
 
+    it "wrappe aussi les champs requis manquants (JSON::SerializableError)" do
+      # Revue : `from_json("{}")` lève SerializableError, pas ParseException.
+      expect_raises(Errors::ToolExecutionError, /Arguments invalides pour l'outil 'calculator'/) do
+        CalculatorTool.new.call(%({}))
+      end
+    end
+
     it "supporte TypedLambdaTool via DSL" do
       tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche rapide") do |args|
         "result: #{args.query}"

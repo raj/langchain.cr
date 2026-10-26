@@ -121,4 +121,17 @@ describe LangChain::Core::Runnable do
     runnable = LangChain::Core::LambdaRunnable(Int32, String).new(&.to_s)
     runnable.invoke(42).should eq("42")
   end
+
+  it "stream_channel ferme le canal au lieu de crasher si le flux échoue" do
+    # Revue : une exception dans la fiber spawnée tuerait le process
+    # (« Unhandled exception in spawn ») — le canal doit juste se fermer.
+    model = EchoModel.new # stream lève NotImplementedError
+    channel = model.stream_channel([LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
+
+    received = [] of String
+    while chunk = channel.receive?
+      received << chunk.content
+    end
+    received.should be_empty # flux interrompu avant tout chunk : fin propre
+  end
 end

@@ -28,13 +28,13 @@ module LangChain::Core
 
     # Exécute un outil par nom ; toute erreur est normalisée en
     # `Errors::ToolExecutionError` (sauf `ToolNotFoundError`).
+    # Les `ToolExecutionError` existantes sont relancées telles quelles —
+    # elles portent déjà le contexte (évite la double mention du nom).
     def execute(name : String, arguments_json : String) : String
       tool = self[name]
       tool.call(arguments_json)
-    rescue ex : Errors::ToolNotFoundError
+    rescue ex : Errors::ToolNotFoundError | Errors::ToolExecutionError
       raise ex
-    rescue ex : Errors::ToolExecutionError
-      raise Errors::ToolExecutionError.new("Outil '#{name}' : #{ex.message}")
     rescue ex : Exception
       raise Errors::ToolExecutionError.new(
         "Outil '#{name}' : #{ex.class} — #{ex.message}")

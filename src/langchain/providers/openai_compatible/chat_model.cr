@@ -16,11 +16,13 @@ module LangChain::Providers
     property max_tokens : Int32?
     property top_p : Float64?
     property stop : Array(String)?
-    property max_retries : Int32 = 3
     property bound_tools : Array(Core::Tool)?
 
     getter base_url : String
     getter client : OpenAICompatible::Client
+    # Revue : capturé à la construction par le client (une mutation post-init
+    # ne se propagerait pas) — getter seul, paramètre du constructeur.
+    getter max_retries : Int32
 
     def initialize(
       @model : String,
@@ -31,6 +33,7 @@ module LangChain::Providers
       @top_p : Float64? = nil,
       @stop : Array(String)? = nil,
       @timeout : Time::Span = 120.seconds,
+      @max_retries : Int32 = 3,
     )
       @client = OpenAICompatible::Client.new(
         URI.parse(@base_url), @api_key,

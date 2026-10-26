@@ -15,11 +15,12 @@ module LangChain::Providers
     property temperature : Float64?
     property top_p : Float64?
     property stop_sequences : Array(String)?
-    property max_retries : Int32 = 3
     property bound_tools : Array(Core::Tool)?
 
     getter base_url : String
     getter pool : ClientPool
+    # Revue : cf. OpenAICompatibleChatModel — getter seul.
+    getter max_retries : Int32
 
     def initialize(
       @model : String,
@@ -30,6 +31,7 @@ module LangChain::Providers
       @top_p : Float64? = nil,
       @stop_sequences : Array(String)? = nil,
       @timeout : Time::Span = 120.seconds,
+      @max_retries : Int32 = 3,
     )
       @pool = ClientPool.new(URI.parse(@base_url),
         max_retries: @max_retries, timeout: @timeout)
@@ -134,6 +136,9 @@ module LangChain::Providers
           message.tool_calls.try &.each do |tc|
             blocks << tool_use_block(tc)
           end
+          # Revue : l'API Anthropic rejette un tableau de blocs vide —
+          # on émet au minimum un bloc texte (même vide).
+          blocks << text_block("") if blocks.empty?
           conversation << message_entry("assistant", blocks)
         when Core::ToolMessage
           conversation << message_entry("user", [tool_result_block(message)])

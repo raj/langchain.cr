@@ -28,6 +28,13 @@ module LangChain::Core
   # end
   # ```
   abstract class TypedTool(ArgsT) < Tool
+    # IMPORTANT — ne pas supprimer ce bloc.
+    # Sans lui, `Tool#to_openai_schema` (définie dans la superclasse
+    # non générique) ne trouve PAS les méthodes concrètes de la classe
+    # générique `TypedTool(ArgsT)` : le compilateur signe alors
+    # « no overload matches ... #parameters_schema ». Ce bloc matérialise
+    # les méthodes dans chaque sous-classe concrète (dispatch générique
+    # Crystal — constaté empiriquement, cf. spec/core/tools_spec.cr).
     macro inherited
       def parameters_schema : JSON::Any
         super
@@ -49,7 +56,9 @@ module LangChain::Core
 
     def call(args_json : String) : String
       execute(ArgsT.from_json(args_json))
-    rescue ex : JSON::ParseException
+    rescue ex : JSON::ParseException | JSON::SerializableError
+      # Revue : les champs manquants/mal typés lèvent JSON::SerializableError
+      # (pas seulement ParseException) — les deux doivent être normalisées.
       raise Errors::ToolExecutionError.new(
         "Arguments invalides pour l'outil '#{name}' : #{ex.message}")
     end
