@@ -37,19 +37,36 @@ require "./langchain/core/language_models/base_chat_model"
 require "./langchain/core/prompts/prompt_template"
 require "./langchain/core/prompts/chat_prompt_template"
 
+# Cœur : documents
+require "./langchain/core/documents/document"
+
 # Cœur : output parsers
 require "./langchain/core/output_parsers/base_parser"
 require "./langchain/core/output_parsers/string_parser"
 require "./langchain/core/output_parsers/json_parser"
 require "./langchain/core/output_parsers/serializable_parser"
 
+# RAG : embeddings, text splitters, vector stores, retrievers
+require "./langchain/rag/embeddings/base_embeddings"
+require "./langchain/rag/text_splitters/base_splitter"
+require "./langchain/rag/text_splitters/character_splitter"
+require "./langchain/rag/text_splitters/recursive_splitter"
+require "./langchain/rag/text_splitters/markdown_splitter"
+require "./langchain/rag/vector_stores/math_utils"
+require "./langchain/rag/vector_stores/base_vector_store"
+require "./langchain/rag/vector_stores/in_memory_vector_store"
+require "./langchain/rag/retrievers/vector_retriever"
+
 # Fournisseurs (providers)
 require "./langchain/providers/client_pool"
 require "./langchain/providers/sse_reader"
 require "./langchain/providers/openai_compatible/client"
 require "./langchain/providers/openai_compatible/chat_model"
+require "./langchain/providers/openai_compatible/embeddings"
 require "./langchain/providers/openai/chat_model"
+require "./langchain/providers/openai/embeddings"
 require "./langchain/providers/ollama/chat_model"
+require "./langchain/providers/ollama/embeddings"
 require "./langchain/providers/anthropic/chat_model"
 
 module LangChain

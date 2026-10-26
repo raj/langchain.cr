@@ -28,7 +28,11 @@ class StubLLMServer
     end
     address = server.bind_tcp("127.0.0.1", 0)
     @server = server
-    spawn { server.listen }
+    spawn do
+      server.listen
+    rescue ex
+      # Ignore exception when server is closed during teardown
+    end
     @port = address.port
     self
   end
