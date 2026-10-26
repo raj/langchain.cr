@@ -1,0 +1,25 @@
+# Modèle de chat scripté pour tester les agents ReAct et les boucles de raisonnement.
+class ScriptedChatModel < LangChain::Core::BaseChatModel
+  property responses : Array(LangChain::Core::AIMessage)
+  property calls = [] of Array(LangChain::Core::Message)
+  property bound_tools_list = [] of LangChain::Core::Tool
+
+  def initialize(@responses : Array(LangChain::Core::AIMessage) = [] of LangChain::Core::AIMessage)
+  end
+
+  def invoke(input : LangChain::Core::PromptValue, config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
+    @calls << input.to_messages
+    @responses.shift? || LangChain::Core::AIMessage.new("Default response")
+  end
+
+  def stream(messages : Array(LangChain::Core::Message), &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
+    raise NotImplementedError.new("stream non supporté")
+  end
+
+  def bind_tools(tools : Array(LangChain::Core::Tool)) : LangChain::Core::BaseChatModel
+    copy = ScriptedChatModel.new(@responses)
+    copy.calls = @calls
+    copy.bound_tools_list = tools
+    copy
+  end
+end

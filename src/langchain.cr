@@ -69,6 +69,22 @@ require "./langchain/providers/ollama/chat_model"
 require "./langchain/providers/ollama/embeddings"
 require "./langchain/providers/anthropic/chat_model"
 
+# Mémoire (chat history)
+require "./langchain/memory/base_chat_history"
+require "./langchain/memory/in_memory_chat_history"
+require "./langchain/memory/window_buffer_memory"
+
+# Agents autonomes & exécuteurs
+require "./langchain/agents/state"
+require "./langchain/agents/middleware"
+require "./langchain/agents/tool_calling_agent"
+require "./langchain/agents/agent_executor"
+
+# Model Context Protocol (MCP)
+require "./langchain/mcp/types"
+require "./langchain/mcp/tool_adapter"
+require "./langchain/mcp/client"
+
 module LangChain
 end
 

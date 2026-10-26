@@ -1,0 +1,71 @@
+module LangChain::Agents
+  # Agent autonome fondé sur le paradigme ReAct et le "Tool Calling".
+  # Résout des tâches complexes en alternant raisonnement et exécution d'outils
+  # jusqu'à l'obtention d'une réponse finale.
+  class ToolCallingAgent
+    getter model : Core::BaseChatModel
+    getter tools : Core::ToolRegistry
+    getter middlewares : Array(AgentMiddleware)
+    getter history : Memory::BaseChatHistory?
+    getter max_iterations : Int32
+
+    def initialize(
+      @model : Core::BaseChatModel,
+      @tools : Core::ToolRegistry,
+      @middlewares = [] of AgentMiddleware,
+      @history : Memory::BaseChatHistory? = nil,
+      @max_iterations : Int32 = 15,
+    )
+      @model_with_tools = @model.bind_tools(@tools.values)
+    end
+
+    # Exécute la boucle ReAct pour une consigne donnée.
+    def run(user_prompt : String, system_prompt : String? = nil) : Core::AIMessage
+      state = AgentState.new(max_iterations: @max_iterations)
+      if sys = system_prompt
+        state.messages << Core::SystemMessage.new(sys)
+      end
+
+      # Mémoire : contexte des tours précédents, puis enregistrement de ce tour
+      if history = @history
+        history.messages.each { |m| state.messages << m }
+        history.add_message(Core::HumanMessage.new(user_prompt))
+      end
+      state.messages << Core::HumanMessage.new(user_prompt)
+
+      loop do
+        state.iteration += 1
+        if state.iteration > state.max_iterations
+          raise Errors::AgentMaxIterationsError.new(
+            "Nombre d'itérations maximum atteint (#{state.max_iterations})"
+          )
+        end
+
+        @middlewares.each(&.before_step(state))
+
+        # Appel LLM avec transmission de l'historique complet
+        ai_message = @model_with_tools.invoke(state.messages)
+        state.messages << ai_message
+
+        @middlewares.each(&.after_step(state, ai_message))
+
+        # Si l'IA n'appelle pas d'outils, la réponse finale est prête
+        unless ai_message.has_tool_calls?
+          @history.try(&.add_message(ai_message))
+          return ai_message
+        end
+
+        # Exécution de chaque outil demandé par le modèle
+        ai_message.tool_calls.not_nil!.each do |tc|
+          tool_result = @tools.execute(tc.function.name, tc.function.arguments)
+          tool_msg = Core::ToolMessage.new(
+            tool_result,
+            tool_call_id: tc.id,
+            name: tc.function.name
+          )
+          state.messages << tool_msg
+        end
+      end
+    end
+  end
+end
