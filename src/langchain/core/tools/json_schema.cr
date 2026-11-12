@@ -9,6 +9,18 @@ module LangChain::Core
   # → object (récursif), autres → schéma libre. Un ivar nilable ou doté
   # d'une valeur par défaut n'est pas listé dans `required`.
   #
+  # ## Mode strict (`json_schema(strict: true)`)
+  # Format exigé par les sorties structurées (OpenAI Structured Outputs,
+  # Anthropic `output_config`) — vérifié empiriquement sur Crystal 1.18 :
+  # `null` explicite est accepté par `JSON::Serializable` pour un champ
+  # **nilable** (→ `nil`) et pour un champ **à valeur par défaut** (défaut
+  # conservé), mais refusé pour un champ pur. En mode strict :
+  # - TOUS les champs sont requis (contrainte des APIs) ;
+  # - nilables et champs à défaut émettent une union `type: [T, "null"]`
+  #   (optionnalité exprimée par null) ;
+  # - les champs purs restent `type: T` (null ferait échouer `from_json`) ;
+  # - la racine reçoit `additionalProperties: false`.
+  #
   # ## Limites connues
   # - Les unions (`Int32 | String`) sont mappées sur le PREMIER type non
   #   nil de l'union — le schéma généré est alors approximatif.
@@ -30,9 +42,13 @@ module LangChain::Core
   # ```
   module WithJsonSchema
     macro included
-      def self.json_schema : ::JSON::Any
+      # `strict : Bool = false` : mode strict des sorties structurées
+      # (cf. doc du module). Paramètre RUNTIME — la décision vit dans le
+      # `SchemaBuilder` ; les interpolations macro restent des littéraux
+      # compile-time (req, types) et `strict` est du code généré.
+      def self.json_schema(strict : Bool = false) : ::JSON::Any
         {% verbatim do %}
-          builder = ::LangChain::Core::SchemaBuilder.new
+          builder = ::LangChain::Core::SchemaBuilder.new(strict)
           {% for ivar in @type.instance_vars %}
             {%
               type = ivar.type
@@ -56,7 +72,7 @@ module LangChain::Core
             {% elsif non_nil.resolve < ::Array %}
               builder.array({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
             {% elsif non_nil.resolve < ::LangChain::Core::WithJsonSchema %}
-              builder.object_schema({{ ivar.name.stringify }}, {{ non_nil }}.json_schema, required: {{ req }})
+              builder.object_schema({{ ivar.name.stringify }}, {{ non_nil }}.json_schema(strict), required: {{ req }})
             {% else %}
               builder.any({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
             {% end %}
@@ -68,9 +84,17 @@ module LangChain::Core
   end
 
   # Constructeur runtime piloté par la macro `WithJsonSchema` (usage interne).
+  #
+  # Mode strict (`new(strict: true)`) : TOUS les champs deviennent requis ;
+  # un champ passé avec `required: false` (nilable ou à valeur par défaut —
+  # les deux acceptent `null` explicite dans `from_json`) émet une union
+  # `type: [T, "null"]` ; la racine reçoit `additionalProperties: false`.
   class SchemaBuilder
     @properties = Hash(String, JSON::Any).new
     @required = [] of JSON::Any
+
+    def initialize(@strict : Bool = false)
+    end
 
     def string(name : String, description : String?, required : Bool) : Nil
       add(name, {"type" => JSON::Any.new("string")}, description, required)
@@ -93,20 +117,32 @@ module LangChain::Core
     end
 
     def any(name : String, description : String?, required : Bool) : Nil
+      # Schéma libre : pas de champ `type` à unionner en mode strict.
       add(name, Hash(String, JSON::Any).new, description, required)
     end
 
     def object_schema(name : String, schema : JSON::Any, required : Bool) : Nil
+      if @strict
+        if hash = schema.as_h?
+          hash = hash.dup
+          unless required
+            hash["type"] = nullable_type(JSON::Any.new("object"))
+          end
+          schema = JSON::Any.new(hash)
+        end
+      end
       @properties[name] = schema
-      @required << JSON::Any.new(name) if required
+      @required << JSON::Any.new(name) if required || @strict
     end
 
     def to_schema : JSON::Any
-      JSON::Any.new({
+      root = {
         "type"       => JSON::Any.new("object"),
         "properties" => JSON::Any.new(@properties),
         "required"   => JSON::Any.new(@required),
-      })
+      }
+      root["additionalProperties"] = JSON::Any.new(false) if @strict
+      JSON::Any.new(root)
     end
 
     private def add(name : String, type_fragment : Hash(String, JSON::Any),
@@ -114,8 +150,17 @@ module LangChain::Core
       if description
         type_fragment["description"] = JSON::Any.new(description)
       end
+      if @strict && !required
+        # Optionnalité en mode strict : union du type avec null
+        # (`from_json` accepte null pour nilable ET pour défaut conservé).
+        type_fragment["type"] = nullable_type(type_fragment["type"]) if type_fragment["type"]?
+      end
       @properties[name] = JSON::Any.new(type_fragment)
-      @required << JSON::Any.new(name) if required
+      @required << JSON::Any.new(name) if required || @strict
+    end
+
+    private def nullable_type(type : JSON::Any) : JSON::Any
+      JSON::Any.new([type, JSON::Any.new("null")])
     end
   end
 end

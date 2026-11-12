@@ -1,5 +1,6 @@
 require "../spec_helper"
 require "../support/echo_model"
+require "../support/scripted_chat_model"
 
 struct CalculatorArgs
   include JSON::Serializable
@@ -52,6 +53,15 @@ struct Address
   include LangChain::Core::WithJsonSchema
 
   getter city : String
+end
+
+# Imbriqué NILABLE : en mode strict, l'objet doit être unionné avec null.
+struct ShipmentArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter label : String
+  getter address : Address?
 end
 
 struct PersonArgs
@@ -136,6 +146,62 @@ module LangChain::Core
       address["type"].as_s.should eq("object")
       address["properties"]["city"]["type"].as_s.should eq("string")
       schema["required"].as_a.map(&.as_s).should contain("address")
+    end
+  end
+
+  describe "WithJsonSchema mode strict" do
+    it "unionne nilables et défauts avec null, exige tous les champs" do
+      schema = SearchArgs.json_schema(strict: true)
+
+      schema["additionalProperties"].as_bool.should be_false
+      required = schema["required"].as_a.map(&.as_s)
+      required.should contain("query")   # déjà requis
+      required.should contain("limit")   # défaut : désormais requis
+      required.should contain("verbose") # nilable : désormais requis
+
+      # nilable (Bool?) et défaut (Int32 = 5) : union null — from_json
+      # accepte null dans les deux cas (nil / défaut conservé).
+      schema["properties"]["verbose"]["type"].as_a.map(&.as_s).should eq(["boolean", "null"])
+      schema["properties"]["limit"]["type"].as_a.map(&.as_s).should eq(["integer", "null"])
+      # champ pur : pas d'union (null ferait échouer from_json)
+      schema["properties"]["query"]["type"].as_s.should eq("string")
+    end
+
+    it "propage le mode strict aux objets imbriqués requis" do
+      schema = PersonArgs.json_schema(strict: true)
+      address = schema["properties"]["address"]
+      address["type"].as_s.should eq("object") # requis : pas d'union
+      address["additionalProperties"].as_bool.should be_false
+      address["required"].as_a.map(&.as_s).should eq(["city"])
+    end
+
+    it "unionne un objet imbriqué nilable avec null" do
+      schema = ShipmentArgs.json_schema(strict: true)
+      address = schema["properties"]["address"]
+      address["type"].as_a.map(&.as_s).should eq(["object", "null"])
+      address["additionalProperties"].as_bool.should be_false
+      schema["required"].as_a.map(&.as_s).should contain("address")
+
+      # round-trip : l'union reflète les capacités réelles de from_json
+      ShipmentArgs.from_json(%({"label": "colis", "address": null})).address.should be_nil
+      ShipmentArgs.from_json(%({"label": "colis"})).address.should be_nil
+    end
+
+    it "round-trip : null accepté pour nilable/défaut, refusé pour un champ pur" do
+      parsed = SearchArgs.from_json(%({"query": "x", "limit": null, "verbose": null}))
+      parsed.limit.should eq(5) # null → défaut conservé
+      parsed.verbose.should be_nil
+
+      expect_raises(JSON::SerializableError) do
+        SearchArgs.from_json(%({"query": null})) # champ pur : null interdit
+      end
+    end
+
+    it "laisse le mode non-strict strictement inchangé (sans argument)" do
+      schema = SearchArgs.json_schema
+      schema["additionalProperties"]?.should be_nil
+      schema["required"].as_a.map(&.as_s).should eq(["query"])
+      schema["properties"]["verbose"]["type"].as_s.should eq("boolean")
     end
   end
 
