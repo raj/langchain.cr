@@ -130,5 +130,64 @@ module LangChain::Core
         node
       end
     end
+
+    # Forme « à omission » du strict tool use Anthropic : optionnalité par
+    # CLÉ ABSENTE (`required` partiel), sans unions de types — exactement
+    # la forme des exemples officiels (les tableaux de types n'étant pas
+    # listés dans le sous-ensemble supporté). Réciproque fidèle du mode
+    # strict du générateur :
+    #
+    # - `type: [T, "null"]` → `type: T`, et le champ sort de `required` ;
+    # - `additionalProperties: false` garanti sur chaque objet (récursif).
+    #
+    # Sur un schéma brut sans unions, seuls les `additionalProperties`
+    # sont ajoutés (`required` existant respecté). Les deux formes sont
+    # fidèles à `from_json` (clé absente → nil/défaut, comme `null`).
+    def self.omission_form(schema : JSON::Any) : JSON::Any
+      omitted(schema)
+    end
+
+    private def self.omitted(node : JSON::Any) : JSON::Any
+      case raw = node.raw
+      when Hash(String, JSON::Any)
+        hash = raw.dup
+        # Réécriture de l'union du NŒUD courant D'ABORD : `["object","null"]`
+        # doit devenir "object" avant le traitement objet (additionalProperties).
+        if (type = hash["type"]?) && (union = type.as_a?)
+          base = union.reject { |member| member.as_s? == "null" }
+          hash["type"] = base.first if base.size == 1
+        end
+        if items = hash["items"]?
+          hash["items"] = omitted(items)
+        end
+        if properties = hash["properties"]?.try(&.as_h?)
+          # Clés optionnelles détectées AVANT réécriture (union null).
+          optional_keys = properties.select { |_, sub| null_union?(sub) }.keys
+          hash["properties"] = JSON::Any.new(
+            properties.map { |key, sub| {key, omitted(sub)} }.to_h
+          )
+          if hash["type"]?.try(&.as_s?) == "object"
+            hash["additionalProperties"] = JSON::Any.new(false)
+            if required = hash["required"]?.try(&.as_a?)
+              hash["required"] = JSON::Any.new(
+                required.reject { |field| optional_keys.includes?(field.as_s) }
+              )
+            end
+          end
+        end
+        JSON::Any.new(hash)
+      else
+        node
+      end
+    end
+
+    # `true` si le fragment est une union de types dont `null`
+    # (optionnalité encodée par le générateur strict).
+    private def self.null_union?(sub : JSON::Any) : Bool
+      return false unless hash = sub.as_h?
+      return false unless type = hash["type"]?
+      return false unless union = type.as_a?
+      union.any? { |member| member.as_s? == "null" }
+    end
   end
 end

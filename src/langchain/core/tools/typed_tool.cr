@@ -49,9 +49,19 @@ module LangChain::Core
     abstract def description : String
     abstract def execute(args : ArgsT) : String
 
-    # Schéma généré à la compilation à partir du struct d'arguments.
+    # Mode strict (cf. `Tool#strict?`) : `parameters_schema` génère alors
+    # le schéma STRICT (tous les champs requis, nilables et défauts en
+    # union `type: [T, "null"]`, `additionalProperties: false`).
+    property strict : Bool = false
+
+    def strict? : Bool
+      @strict
+    end
+
+    # Schéma généré à la compilation à partir du struct d'arguments
+    # (mode strict optionnel, cf. `Tool#strict?`).
     def parameters_schema : JSON::Any
-      ArgsT.json_schema
+      ArgsT.json_schema(strict: @strict)
     end
 
     def call(args_json : String) : String

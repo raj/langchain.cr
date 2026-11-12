@@ -12,6 +12,22 @@ struct ForecastArgs
   getter comment : String?
 end
 
+# Objet imbriqué nilable (pour omission_form).
+struct DeliveryAddress
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter city : String
+end
+
+struct DeliveryArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter label : String
+  getter address : DeliveryAddress?
+end
+
 module LangChain::Core
   describe ResponseFormat do
     it "expose les constructeurs ergonomiques" do
@@ -120,6 +136,44 @@ module LangChain::Core
 
       empty_obj = JSON.parse(%({"type": "object"}))
       JsonSchemaStrictifier.strictify(empty_obj)["additionalProperties"]?.should be_nil
+    end
+  end
+
+  describe "JsonSchemaStrictifier.omission_form" do
+    it "convertit la forme strict en forme à omission (required partiel, sans unions)" do
+      strict = ResponseFormat.for(ForecastArgs).schema.not_nil!
+      omission = JsonSchemaStrictifier.omission_form(strict)
+
+      # unions → type simple
+      omission["properties"]["comment"]["type"].as_s.should eq("string")
+      omission["properties"]["unit"]["type"].as_s.should eq("string")
+      # required partiel : seuls les champs purs (nilable/défaut sortis)
+      omission["required"].as_a.map(&.as_s).should eq(["city", "temp"])
+      # additionalProperties conservé
+      omission["additionalProperties"].as_bool.should be_false
+    end
+
+    it "sur un schéma brut : ajoute seulement additionalProperties" do
+      raw = JSON.parse(%({
+        "type": "object",
+        "properties": {"a": {"type": "string"}, "b": {"type": "integer"}},
+        "required": ["a"]
+      }))
+      result = JsonSchemaStrictifier.omission_form(raw)
+
+      result["additionalProperties"].as_bool.should be_false
+      result["required"].as_a.map(&.as_s).should eq(["a"])
+      result["properties"]["a"]["type"].as_s.should eq("string")
+    end
+
+    it "traite les objets imbriqués nilables (union → object + additionalProperties)" do
+      strict = DeliveryArgs.json_schema(strict: true)
+      omission = JsonSchemaStrictifier.omission_form(strict)
+
+      address = omission["properties"]["address"]
+      address["type"].as_s.should eq("object")
+      address["additionalProperties"].as_bool.should be_false
+      omission["required"].as_a.map(&.as_s).should eq(["label"])
     end
   end
 end

@@ -5,6 +5,7 @@ module LangChain::Core
     getter name : String
     getter description : String
     getter parameters_schema : JSON::Any
+    getter? strict : Bool
 
     def initialize(
       @name : String,
@@ -13,6 +14,7 @@ module LangChain::Core
         "type"       => JSON::Any.new("object"),
         "properties" => JSON::Any.new(Hash(String, JSON::Any).new),
       }),
+      @strict : Bool = false,
       &block : String -> String
     )
       @action = block
@@ -29,8 +31,10 @@ module LangChain::Core
     getter name : String
     getter description : String
 
-    def initialize(@name : String, @description : String, &block : ArgsT -> String)
+    def initialize(@name : String, @description : String, strict : Bool = false,
+                   &block : ArgsT -> String)
       @action = block
+      @strict = strict
     end
 
     def execute(args : ArgsT) : String

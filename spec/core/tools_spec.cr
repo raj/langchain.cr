@@ -317,6 +317,48 @@ module LangChain::Core
     end
   end
 
+  describe "outils stricts" do
+    it "TypedTool strict : parameters_schema en mode strict" do
+      tool = SearchTool.new
+      tool.strict = true
+      tool.strict?.should be_true
+
+      schema = tool.parameters_schema
+      schema["additionalProperties"].as_bool.should be_false
+      schema["properties"]["verbose"]["type"].as_a.map(&.as_s).should eq(["boolean", "null"])
+      schema["required"].as_a.map(&.as_s).should contain("verbose")
+    end
+
+    it "TypedTool non strict : schéma et drapeau inchangés (aucun impact wire)" do
+      tool = SearchTool.new
+      tool.strict?.should be_false
+      schema = tool.parameters_schema
+      schema["additionalProperties"]?.should be_nil
+      schema["properties"]["verbose"]["type"].as_s.should eq("boolean")
+    end
+
+    it "to_openai_schema n'émet function.strict que si le drapeau est posé" do
+      SearchTool.new.to_openai_schema["function"].as_h["strict"]?.should be_nil
+
+      tool = SearchTool.new
+      tool.strict = true
+      tool.to_openai_schema["function"].as_h["strict"].as_bool.should be_true
+    end
+
+    it "TypedLambdaTool accepte strict: en paramètre nommé" do
+      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche", strict: true) do |args|
+        args.query
+      end
+      tool.strict?.should be_true
+      tool.parameters_schema["additionalProperties"].as_bool.should be_false
+    end
+
+    it "LambdaTool porte le drapeau (schéma brut : responsabilité de l'auteur)" do
+      tool = LambdaTool.new("raw", "Outil brut", strict: true) { |raw| raw }
+      tool.strict?.should be_true
+    end
+  end
+
   describe ToolRegistry do
     it "enregistre, cherche et exécute" do
       registry = ToolRegistry.new
