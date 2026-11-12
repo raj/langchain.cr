@@ -1,0 +1,125 @@
+module LangChain::Core
+  # Contrainte de format de sortie demandée à l'API (`with_response_format`).
+  #
+  # | Variante     | OpenAI (`response_format`)          | Anthropic (`output_config.format`) |
+  # |--------------|-------------------------------------|------------------------------------|
+  # | `Text`       | rien (défaut)                       | rien (défaut)                      |
+  # | `JsonObject` | `{"type":"json_object"}` (JSON mode)| **non supporté** → ArgumentError  |
+  # | `JsonSchema` | `json_schema` (Structured Outputs)  | `{"type":"json_schema","schema"}`  |
+  #
+  # ```
+  # model.with_response_format(ResponseFormat.json_object)
+  # model.with_response_format(ResponseFormat.json_schema(schema))
+  # model.with_response_format(ResponseFormat.for(MyArgs)) # WithJsonSchema
+  # ```
+  #
+  # NB (OpenAI JSON mode) : l'API exige que le mot « JSON » apparaisse dans
+  # les messages — c'est à l'appelant de le garantir (le message système de
+  # `StructuredOutputRunnable` le contient déjà).
+  #
+  # NB (schémas stricts) : les deux APIs en mode schéma exigent
+  # `additionalProperties: false` et TOUS les champs dans `required` — le
+  # générateur `WithJsonSchema` ne produit ni l'un ni l'autre, d'où
+  # `JsonSchemaStrictifier` appliqué automatiquement par les adaptateurs.
+  # Conséquence : un champ nilable ou doté d'une valeur par défaut devient
+  # OBLIGATOIRE dans la sortie contrainte (il n'émet pas `type: [T, "null"]`).
+  struct ResponseFormat
+    enum Kind
+      Text       # pas de contrainte (défaut des APIs)
+      JsonObject # JSON valide quelconque (JSON mode OpenAI)
+      JsonSchema # schéma précis (Structured Outputs OpenAI / output_config)
+    end
+
+    getter kind : Kind
+    getter schema : JSON::Any? # requis si `Kind::JsonSchema`
+    getter schema_name : String
+    getter strict : Bool
+
+    def initialize(@kind : Kind, @schema : JSON::Any? = nil,
+                   @schema_name : String = "response", @strict : Bool = true)
+      if @kind.json_schema? && @schema.nil?
+        raise ArgumentError.new(
+          "ResponseFormat::JsonSchema exige un schéma (ResponseFormat.json_schema(schema) ou .for(T))"
+        )
+      end
+    end
+
+    def self.text : self
+      new(Kind::Text)
+    end
+
+    def self.json_object : self
+      new(Kind::JsonObject)
+    end
+
+    def self.json_schema(schema : JSON::Any, *, name : String = "response",
+                         strict : Bool = true) : self
+      new(Kind::JsonSchema, schema, name, strict)
+    end
+
+    # Factory adossée à un type incluant `WithJsonSchema` (vérifié à la
+    # compilation) : le schéma est celui que le type génère déjà pour les
+    # outils. Le nom par défaut est le type en snake_case.
+    def self.for(type : T.class, *, name : String? = nil,
+                 strict : Bool = true) : self forall T
+      {% unless T < ::LangChain::Core::WithJsonSchema %}
+        {{ raise "#{T} doit inclure LangChain::Core::WithJsonSchema pour ResponseFormat.for(#{T}) — self.json_schema manquant" }}
+      {% end %}
+      json_schema({{ T }}.json_schema,
+        name: name || {{ T.stringify.underscore }}, strict: strict)
+    end
+
+    def text? : Bool
+      @kind.text?
+    end
+
+    def json_object? : Bool
+      @kind.json_object?
+    end
+
+    def json_schema? : Bool
+      @kind.json_schema?
+    end
+  end
+
+  # Met un JSON Schema au format exigé par les sorties structurées
+  # (OpenAI `strict: true` et Anthropic `output_config.format`) :
+  #
+  # - chaque nœud `{"type": "object"}` déclarant des `properties` reçoit
+  #   `additionalProperties: false` ;
+  # - `required` est complété avec TOUTES les clés de `properties`.
+  #
+  # Le parcours est récursif (`properties`, `items`). Conséquence assumée :
+  # les champs nilables/défaut du générateur `WithJsonSchema` deviennent
+  # obligatoires (ils ne s'expriment pas en union `type: [T, "null"]`).
+  module JsonSchemaStrictifier
+    def self.strictify(schema : JSON::Any) : JSON::Any
+      transform(schema)
+    end
+
+    private def self.transform(node : JSON::Any) : JSON::Any
+      case raw = node.raw
+      when Hash(String, JSON::Any)
+        hash = raw.dup
+        # schéma d'éléments de tableau : `{"type":"array","items":{...}}`
+        if items = hash["items"]?
+          hash["items"] = transform(items)
+        end
+        if hash["type"]?.try(&.as_s?) == "object"
+          if properties = hash["properties"]?.try(&.as_h?)
+            hash["properties"] = JSON::Any.new(
+              properties.map { |key, sub| {key, transform(sub)} }.to_h
+            )
+            hash["additionalProperties"] = JSON::Any.new(false)
+            hash["required"] = JSON::Any.new(
+              properties.keys.map { |key| JSON::Any.new(key) }
+            )
+          end
+        end
+        JSON::Any.new(hash)
+      else
+        node
+      end
+    end
+  end
+end

@@ -1,0 +1,103 @@
+require "../spec_helper"
+
+# Type d'essai adossé à WithJsonSchema (schéma imbriqué + nilable + défaut).
+struct ForecastArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter city : String
+  getter temp : Int32
+  @[JSON::Field(description: "Unité (défaut Celsius)")]
+  getter unit : String = "C"
+  getter comment : String?
+end
+
+module LangChain::Core
+  describe ResponseFormat do
+    it "expose les constructeurs ergonomiques" do
+      ResponseFormat.text.text?.should be_true
+      ResponseFormat.json_object.json_object?.should be_true
+
+      schema = JSON.parse(%({"type": "object"}))
+      format = ResponseFormat.json_schema(schema, name: "meteo", strict: false)
+      format.json_schema?.should be_true
+      format.schema.should eq(schema)
+      format.schema_name.should eq("meteo")
+      format.strict.should be_false
+    end
+
+    it "défaut : nom 'response' et strict true" do
+      format = ResponseFormat.json_schema(JSON.parse(%({"type": "object"})))
+      format.schema_name.should eq("response")
+      format.strict.should be_true
+    end
+
+    it "rejette JsonSchema sans schéma" do
+      expect_raises(ArgumentError, /exige un schéma/) do
+        ResponseFormat.new(ResponseFormat::Kind::JsonSchema)
+      end
+    end
+
+    it "possède l'égalité structurelle" do
+      ResponseFormat.json_object.should eq(ResponseFormat.json_object)
+      ResponseFormat.json_object.should_not eq(ResponseFormat.text)
+    end
+
+    it "ResponseFormat.for tire le schéma d'un type WithJsonSchema" do
+      format = ResponseFormat.for(ForecastArgs)
+      format.schema_name.should eq("forecast_args")
+      format.schema.not_nil!["properties"]["city"]["type"].as_s.should eq("string")
+      # strict par défaut
+      format.strict.should be_true
+    end
+  end
+
+  describe JsonSchemaStrictifier do
+    it "rend les objets stricts (additionalProperties:false + required complet)" do
+      schema = JSON.parse(%({
+        "type": "object",
+        "properties": {
+          "city": {"type": "string"},
+          "temp": {"type": "integer"}
+        },
+        "required": ["city"]
+      }))
+
+      strict = JsonSchemaStrictifier.strictify(schema)
+      strict["additionalProperties"].as_bool.should be_false
+      strict["required"].as_a.map(&.as_s).should eq(["city", "temp"])
+    end
+
+    it "parcourt récursivement propriétés et items imbriqués" do
+      schema = JSON.parse(%({
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"label": {"type": "string"}}
+            }
+          },
+          "source": {"type": "object", "properties": {"url": {"type": "string"}}}
+        }
+      }))
+
+      strict = JsonSchemaStrictifier.strictify(schema)
+      days = strict["properties"]["days"]["items"]
+      days["additionalProperties"].as_bool.should be_false
+      days["required"].as_a.map(&.as_s).should eq(["label"])
+
+      source = strict["properties"]["source"]
+      source["required"].as_a.map(&.as_s).should eq(["url"])
+    end
+
+    it "ne touche pas les nœuds non-objets ni les objets sans propriétés" do
+      schema = JSON.parse(%({"type": "string"}))
+      JsonSchemaStrictifier.strictify(schema).should eq(schema)
+
+      empty_obj = JSON.parse(%({"type": "object"}))
+      JsonSchemaStrictifier.strictify(empty_obj)["additionalProperties"]?.should be_nil
+    end
+  end
+end

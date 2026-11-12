@@ -32,6 +32,9 @@ require "./langchain/core/runnables/runnable"
 require "./langchain/core/runnables/chain"
 require "./langchain/core/runnables/lambda"
 
+# Cœur : contrainte de format de sortie (JSON mode / sorties structurées)
+require "./langchain/core/response_format"
+
 # Cœur : prompts et modèles
 require "./langchain/core/prompt_value"
 require "./langchain/core/language_models/base_chat_model"
