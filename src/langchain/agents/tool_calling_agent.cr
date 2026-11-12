@@ -8,6 +8,7 @@ module LangChain::Agents
     getter middlewares : Array(AgentMiddleware)
     getter history : Memory::BaseChatHistory?
     getter max_iterations : Int32
+    getter tool_choice : Core::ToolChoice?
 
     def initialize(
       @model : Core::BaseChatModel,
@@ -15,6 +16,7 @@ module LangChain::Agents
       @middlewares = [] of AgentMiddleware,
       @history : Memory::BaseChatHistory? = nil,
       @max_iterations : Int32 = 15,
+      @tool_choice : Core::ToolChoice? = nil,
     )
     end
 
@@ -24,13 +26,19 @@ module LangChain::Agents
     # enregistré dans le registre après la création de l'agent est bien
     # exposé au modèle (sinon il serait exécutable mais invisible pour lui,
     # source de `ToolNotFoundError` sur appel halluciné).
+    #
+    # `tool_choice` (configuré au constructeur) contrôle la politique
+    # d'appel : `ToolChoice.required` force le modèle à agir, `ToolChoice.tool(n)`
+    # force un outil précis au premier tour, etc. NB : `ToolChoice.none`
+    # est incohérent avec un agent (boucle ReAct sans outils) — non
+    # interdit, mais sans intérêt.
     def run(user_prompt : String, system_prompt : String? = nil) : Core::AIMessage
       state = AgentState.new(max_iterations: @max_iterations)
       if sys = system_prompt
         state.messages << Core::SystemMessage.new(sys)
       end
 
-      model_with_tools = @model.bind_tools(@tools.values)
+      model_with_tools = @model.bind_tools(@tools.values, @tool_choice)
       human = Core::HumanMessage.new(user_prompt)
 
       # Mémoire : contexte des tours précédents. Le tour courant n'est

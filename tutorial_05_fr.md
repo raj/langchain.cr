@@ -75,6 +75,36 @@ agent = LangChain::Agents::ToolCallingAgent.new(
 )
 ```
 
+### Forcer le comportement d'appel (`tool_choice`)
+
+Par défaut le modèle décide seul d'appeler un outil. `tool_choice` contraint
+cette décision :
+
+```crystal
+# le modèle DOIT appeler un outil (pas de réponse en texte brut)
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: model, tools: tools,
+  tool_choice: LangChain::Core::ToolChoice.required,
+)
+
+# un outil précis est forcé
+agent = LangChain::Agents::ToolCallingAgent.new(
+  model: model, tools: tools,
+  tool_choice: LangChain::Core::ToolChoice.tool("convert_currency"),
+)
+```
+
+Sans agent, directement sur le modèle (retourne une copie liée) :
+
+```crystal
+bound = model.bind_tools(tools, LangChain::Core::ToolChoice.auto)
+```
+
+Le mapping par fournisseur est géré par la bibliothèque (`required` devient
+`"required"` chez OpenAI, `{"type": "any"}` chez Anthropic, etc.). Un outil
+forcé absent du registre lève un `ArgumentError` dès l'appel — pas d'erreur
+400 opaque de l'API.
+
 ## 4. La boucle ReAct
 
 ```crystal

@@ -678,8 +678,9 @@ module LangChain::Core
       channel
     end
 
-    # Association d'outils
-    abstract def bind_tools(tools : Array(Tool)) : BaseChatModel
+    # Association d'outils — `tool_choice` contrôle la politique d'appel
+    # (nil = défaut API, cf. Core::ToolChoice : auto/none/required/tool).
+    abstract def bind_tools(tools : Array(Tool), tool_choice : ToolChoice? = nil) : BaseChatModel
   end
 end
 ```
@@ -776,9 +777,10 @@ module LangChain::Providers
       @pool = ClientPool.new(URI.parse(@base_url))
     end
 
-    def bind_tools(tools : Array(Core::Tool)) : Core::BaseChatModel
+    def bind_tools(tools : Array(Core::Tool), tool_choice : Core::ToolChoice? = nil) : Core::BaseChatModel
       clone_model = self.dup
       clone_model.bound_tools = tools
+      clone_model.tool_choice = tool_choice
       clone_model
     end
 
@@ -1250,9 +1252,11 @@ module LangChain::Agents
       @model : Core::BaseChatModel,
       @tools : Core::ToolRegistry,
       @middlewares = [] of AgentMiddleware,
-      @history : Memory::BaseChatHistory? = nil
+      @history : Memory::BaseChatHistory? = nil,
+      @tool_choice : Core::ToolChoice? = nil
     )
-      @model_with_tools = @model.bind_tools(@tools.tools.values)
+      # Revue : les outils sont re-liés à chaque `run` (un outil enregistré
+      # tardivement reste exposé au modèle).
     end
 
     def run(user_prompt : String, system_prompt : String? = nil) : Core::AIMessage

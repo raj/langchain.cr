@@ -147,6 +147,22 @@ module LangChain::Agents
       model.bound_tools_list.map(&.name).should contain("late_tool")
     end
 
+    it "transmet son tool_choice au modèle lié (forçage d'un outil précis)" do
+      registry = Core::ToolRegistry.new
+      registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+      registry.register(Core::LambdaTool.new("tool_b", "Outil B") { "b" })
+
+      model = ScriptedChatModel.new([Core::AIMessage.new("ok")])
+      agent = ToolCallingAgent.new(
+        model: model,
+        tools: registry,
+        tool_choice: Core::ToolChoice.tool("tool_b")
+      )
+
+      agent.run("question")
+      model.bound_tool_choice.should eq(Core::ToolChoice.tool("tool_b"))
+    end
+
     it "n'enregistre pas le tour dans la mémoire si l'agent échoue" do
       registry = Core::ToolRegistry.new
       registry.register(Core::LambdaTool.new("loop_tool", "Outil en boucle") { "ok" })
