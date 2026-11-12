@@ -18,6 +18,7 @@ module LangChain::Providers
     property stop : Array(String)?
     property bound_tools : Array(Core::Tool)?
     property tool_choice : Core::ToolChoice?
+    property response_format : Core::ResponseFormat?
 
     getter base_url : String
     getter client : OpenAICompatible::Client
@@ -52,6 +53,15 @@ module LangChain::Providers
       clone_model = self.dup
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
       clone_model.tool_choice = tool_choice
+      clone_model
+    end
+
+    # Contrainte de sortie : `json_object` (JSON mode) ou `json_schema`
+    # (Structured Outputs, strictifié automatiquement si `strict`).
+    # NB (JSON mode) : le mot « JSON » doit figurer dans les messages.
+    def with_response_format(format : Core::ResponseFormat) : Core::BaseChatModel
+      clone_model = self.dup
+      clone_model.response_format = format
       clone_model
     end
 
@@ -144,6 +154,26 @@ module LangChain::Providers
       elsif @tool_choice
         raise ArgumentError.new(
           "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
+      end
+      if format = @response_format
+        case format.kind
+        in .text?
+          # pas de contrainte
+        in .json_object?
+          payload["response_format"] = JSON::Any.new({
+            "type" => JSON::Any.new("json_object"),
+          } of String => JSON::Any)
+        in .json_schema?
+          schema = format.strict ? Core::JsonSchemaStrictifier.strictify(format.schema.not_nil!) : format.schema.not_nil!
+          payload["response_format"] = JSON::Any.new({
+            "type"        => JSON::Any.new("json_schema"),
+            "json_schema" => JSON::Any.new({
+              "name"   => JSON::Any.new(format.schema_name),
+              "schema" => schema,
+              "strict" => JSON::Any.new(format.strict),
+            } of String => JSON::Any),
+          } of String => JSON::Any)
+        end
       end
       payload
     end

@@ -60,5 +60,13 @@ module LangChain::Core
     # décider, comportement par défaut de l'API) :
     # `ToolChoice.auto / .none / .required / .tool("nom")`.
     abstract def bind_tools(tools : Array(Tool), tool_choice : ToolChoice? = nil) : BaseChatModel
+
+    # Contrainte de format de sortie (retourne une copie liée au format).
+    # Concret (et non abstrait) pour ne pas casser les modèles custom :
+    # le contrat par défaut signale explicitement l'absence de support.
+    def with_response_format(format : ResponseFormat) : BaseChatModel
+      raise NotImplementedError.new(
+        "#{self.class} ne supporte pas response_format (with_response_format)")
+    end
   end
 end

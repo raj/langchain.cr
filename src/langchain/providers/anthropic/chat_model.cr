@@ -8,7 +8,12 @@ module LangChain::Providers
   # - `max_tokens` est requis ;
   # - en streaming, les deltas d'outils arrivent en `input_json_delta`.
   class AnthropicChatModel < Core::BaseChatModel
-    API_VERSION = "2023-06-01"
+    # Sorties structurées (`output_config.format`) : exige cette version
+    # d'API (la constante historique 2023-06-01 ne la connaît pas).
+    # Propriété surchargeable — un gateway privé peut pinner l'ancienne.
+    property api_version : String
+
+    DEFAULT_API_VERSION = "2026-10-21"
 
     property model : String
     property max_tokens : Int32
@@ -17,6 +22,20 @@ module LangChain::Providers
     property stop_sequences : Array(String)?
     property bound_tools : Array(Core::Tool)?
     property tool_choice : Core::ToolChoice?
+
+    # Contrainte de sortie : `JsonSchema` uniquement (via `output_config`).
+    # `JsonObject` n'a pas d'équivalent Anthropic → ArgumentError au moment
+    # de la configuration (setter validé, y compris via with_response_format).
+    property response_format : Core::ResponseFormat?
+
+    def response_format=(format : Core::ResponseFormat?)
+      if format.try(&.json_object?)
+        raise ArgumentError.new(
+          "L'API Anthropic n'a pas de JSON mode générique : utilisez ResponseFormat.json_schema"
+        )
+      end
+      @response_format = format
+    end
 
     getter base_url : String
     getter pool : ClientPool
@@ -33,7 +52,9 @@ module LangChain::Providers
       @stop_sequences : Array(String)? = nil,
       @timeout : Time::Span = 120.seconds,
       @max_retries : Int32 = 3,
+      api_version : String = DEFAULT_API_VERSION,
     )
+      @api_version = api_version
       @pool = ClientPool.new(URI.parse(@base_url),
         max_retries: @max_retries, timeout: @timeout)
     end
@@ -49,6 +70,14 @@ module LangChain::Providers
       clone_model = self.dup
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
       clone_model.tool_choice = tool_choice
+      clone_model
+    end
+
+    # Contrainte de sortie : `JsonSchema` (toujours strictifié — l'API
+    # exige `additionalProperties: false` et `required` complet).
+    def with_response_format(format : Core::ResponseFormat) : Core::BaseChatModel
+      clone_model = self.dup
+      clone_model.response_format = format # setter validé (json_object → ArgumentError)
       clone_model
     end
 
@@ -244,6 +273,25 @@ module LangChain::Providers
         raise ArgumentError.new(
           "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
       end
+      if format = @response_format
+        case format.kind
+        in .text?
+          # pas de contrainte
+        in .json_object?
+          # Non atteint : le setter `response_format=` lève déjà à la
+          # configuration (aucun équivalent Anthropic).
+          raise ArgumentError.new(
+            "L'API Anthropic n'a pas de JSON mode générique : utilisez ResponseFormat.json_schema")
+        in .json_schema?
+          schema = Core::JsonSchemaStrictifier.strictify(format.schema.not_nil!)
+          payload["output_config"] = JSON::Any.new({
+            "format" => JSON::Any.new({
+              "type"   => JSON::Any.new("json_schema"),
+              "schema" => schema,
+            } of String => JSON::Any),
+          } of String => JSON::Any)
+        end
+      end
       payload
     end
 
@@ -289,7 +337,7 @@ module LangChain::Providers
     private def headers : HTTP::Headers
       headers = HTTP::Headers.new
       headers["x-api-key"] = @api_key
-      headers["anthropic-version"] = API_VERSION
+      headers["anthropic-version"] = @api_version
       headers["Content-Type"] = "application/json"
       headers
     end

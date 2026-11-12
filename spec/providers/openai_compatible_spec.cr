@@ -183,6 +183,56 @@ module LangChain::Providers
       server.close
     end
 
+    it "sérialise response_format json_object (JSON mode)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion(%({"city": "Paris"}))
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      bound = model.with_response_format(Core::ResponseFormat.json_object)
+      bound.invoke([Core::HumanMessage.new("Donne la météo en JSON")] of Core::Message)
+
+      JSON.parse(server.last_body)["response_format"]["type"].as_s.should eq("json_object")
+      # le modèle d'origine n'est pas muté
+      model.response_format.should be_nil
+      server.close
+    end
+
+    it "sérialise response_format json_schema strictifié (Structured Outputs)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion(%({"city": "Paris", "temp": 20}))
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      bound = model.with_response_format(Core::ResponseFormat.for(ForecastArgs))
+      bound.invoke([Core::HumanMessage.new("Météo Paris")] of Core::Message)
+
+      rf = JSON.parse(server.last_body)["response_format"]
+      rf["type"].as_s.should eq("json_schema")
+      rf["json_schema"]["name"].as_s.should eq("forecast_args")
+      rf["json_schema"]["strict"].as_bool.should be_true
+      # strictification : additionalProperties + required complet
+      schema = rf["json_schema"]["schema"]
+      schema["additionalProperties"].as_bool.should be_false
+      schema["required"].as_a.map(&.as_s).should contain("unit") # champ à défaut : requis
+      server.close
+    end
+
+    it "transmet response_format au streaming (même build_payload)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "{}"})
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      model.with_response_format(Core::ResponseFormat.json_object)
+        .stream([Core::HumanMessage.new("JSON svp")] of Core::Message) { |chunk| }
+
+      JSON.parse(server.last_body)["response_format"]["type"].as_s.should eq("json_object")
+      server.close
+    end
+
     it "lève AuthenticationError sur 401 sans retry" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 401

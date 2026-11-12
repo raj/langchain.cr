@@ -33,7 +33,7 @@ module LangChain::Providers
       model.invoke([Core::HumanMessage.new("x")] of Core::Message)
 
       server.last_headers["x-api-key"].should eq("sk-ant-test")
-      server.last_headers["anthropic-version"].should eq("2023-06-01")
+      server.last_headers["anthropic-version"].should eq("2026-10-21")
       server.close
     end
 
@@ -278,6 +278,38 @@ module LangChain::Providers
       grouped["content"][0]["type"].as_s.should eq("tool_result")
       grouped["content"][0]["tool_use_id"].as_s.should eq("toolu_1")
       grouped["content"][1]["tool_use_id"].as_s.should eq("toolu_2")
+      server.close
+    end
+
+    it "sérialise response_format vers output_config.format (schéma strictifié)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion(%({"city": "Paris"}))
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      bound = model.with_response_format(Core::ResponseFormat.for(ForecastArgs))
+      bound.invoke([Core::HumanMessage.new("Météo Paris")] of Core::Message)
+
+      output = JSON.parse(server.last_body)["output_config"]["format"]
+      output["type"].as_s.should eq("json_schema")
+      schema = output["schema"]
+      schema["additionalProperties"].as_bool.should be_false
+      schema["required"].as_a.map(&.as_s).should contain("temp")
+      # le modèle d'origine n'est pas muté
+      model.response_format.should be_nil
+      server.close
+    end
+
+    it "rejette ResponseFormat.json_object (pas d'équivalent Anthropic)" do
+      server = StubLLMServer.new { |context| }.start
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+
+      expect_raises(ArgumentError, /pas de JSON mode générique/) do
+        model.with_response_format(Core::ResponseFormat.json_object)
+      end
+      expect_raises(ArgumentError, /pas de JSON mode générique/) do
+        model.response_format = Core::ResponseFormat.json_object
+      end
       server.close
     end
 
