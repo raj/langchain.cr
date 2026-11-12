@@ -1105,6 +1105,13 @@ end
 > `from_json` : `nil` / défaut conservé), `additionalProperties: false`.
 > `JsonSchemaStrictifier` reste pour les schémas bruts (idempotent sur les
 > schémas déjà stricts).
+>
+> **Fait (outils stricts)** : `Tool#strict?` (drapeau par outil) —
+> `TypedTool` génère alors le schéma strict ; OpenAI sérialise
+> `function.strict` avec les unions (Structured Outputs), Anthropic
+> `tools[].strict` avec la forme « à omission » produite par
+> `JsonSchemaStrictifier.omission_form` (required partiel, sans unions —
+> forme des exemples officiels du strict tool use).
 
 ---
 

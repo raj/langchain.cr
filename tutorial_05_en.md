@@ -60,6 +60,28 @@ On the execution side:
 
 For a throwaway tool without a struct: `LambdaTool.new("name", "description") { |args_json| ... }`.
 
+### Strict tools (arguments guaranteed schema-conformant)
+
+By default, the model *tries* to follow the schema. In strict mode, the
+provider **constrains** it (constrained decoding): always-conformant
+arguments, always-valid tool names:
+
+```crystal
+# class-based: mutable flag
+tool = CurrencyConverterTool.new
+tool.strict = true
+
+# DSL: named parameter
+tool = LangChain::Core::TypedLambdaTool(ConversionArgs).new(
+  "convert", "Converter", strict: true) { |args| "..." }
+```
+
+The library adapts the schema per provider: OpenAI receives
+`function.strict` with the Structured Outputs shape (all required, nilables
+as `["T", "null"]` unions), Anthropic receives `strict: true` with the
+omission shape (optional fields by absent key). For a raw-schema
+`LambdaTool`, conformance to the supported subset is your responsibility.
+
 ## 3. Assembling the agent
 
 ```crystal

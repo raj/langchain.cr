@@ -325,13 +325,22 @@ module LangChain::Providers
     end
 
     # Convertit le schéma OpenAI (`{type, function: {name, description, parameters}}`)
-    # vers le format Anthropic (`{name, description, input_schema}`).
+    # vers le format Anthropic (`{name, description, input_schema}`). En mode
+    # strict : drapeau `strict: true` AU NIVEAU DE L'OUTIL (exigence
+    # anthropic-version 2026-10-21) et schéma en forme « à omission »
+    # (required partiel, sans unions — forme des exemples officiels).
     private def anthropic_tool_schema(tool : Core::Tool) : JSON::Any
-      JSON::Any.new({
-        "name"         => JSON::Any.new(tool.name),
-        "description"  => JSON::Any.new(tool.description),
-        "input_schema" => tool.parameters_schema,
-      })
+      hash = {
+        "name"        => JSON::Any.new(tool.name),
+        "description" => JSON::Any.new(tool.description),
+      } of String => JSON::Any
+      if tool.strict?
+        hash["strict"] = JSON::Any.new(true)
+        hash["input_schema"] = Core::JsonSchemaStrictifier.omission_form(tool.parameters_schema)
+      else
+        hash["input_schema"] = tool.parameters_schema
+      end
+      JSON::Any.new(hash)
     end
 
     private def headers : HTTP::Headers

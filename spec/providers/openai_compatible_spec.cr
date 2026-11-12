@@ -237,6 +237,25 @@ module LangChain::Providers
       server.close
     end
 
+    it "sérialise les outils stricts : function.strict + unions préservées" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      tool = Core::TypedLambdaTool(ForecastArgs).new(
+        "forecast", "Prévisions météo", strict: true) { |args| args.city }
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      model.bind_tools([tool]).invoke([Core::HumanMessage.new("météo ?")] of Core::Message)
+
+      function = JSON.parse(server.last_body)["tools"].as_a.first["function"]
+      function["strict"].as_bool.should be_true
+      # fidélité Structured Outputs : unions null + required complet
+      function["parameters"]["properties"]["comment"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
+      function["parameters"]["required"].as_a.map(&.as_s).should contain("comment")
+      server.close
+    end
+
     it "lève AuthenticationError sur 401 sans retry" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 401

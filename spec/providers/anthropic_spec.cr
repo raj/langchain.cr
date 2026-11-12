@@ -105,6 +105,29 @@ module LangChain::Providers
       tools = JSON.parse(server.last_body)["tools"].as_a
       tools[0]["name"].as_s.should eq("echo")
       tools[0]["input_schema"]["type"].as_s.should eq("object")
+      # outil non strict : pas de drapeau sur le wire
+      tools[0]["strict"]?.should be_nil
+      server.close
+    end
+
+    it "sérialise les outils stricts : drapeau strict + input_schema à omission" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      tool = Core::TypedLambdaTool(ForecastArgs).new(
+        "forecast", "Prévisions météo", strict: true) { |args| args.city }
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.bind_tools([tool]).invoke([Core::HumanMessage.new("météo ?")] of Core::Message)
+
+      sent = JSON.parse(server.last_body)["tools"].as_a.first
+      sent["strict"].as_bool.should be_true
+      schema = sent["input_schema"]
+      # forme à omission : required partiel (nilable/défaut sortis), sans union
+      schema["additionalProperties"].as_bool.should be_false
+      schema["required"].as_a.map(&.as_s).should eq(["city", "temp"])
+      schema["properties"]["comment"]["type"].as_s.should eq("string")
       server.close
     end
 

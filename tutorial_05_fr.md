@@ -60,6 +60,28 @@ Côté exécution :
 
 Pour un outil jetable sans struct : `LambdaTool.new("nom", "description") { |args_json| ... }`.
 
+### Outils stricts (arguments garantis conformes au schéma)
+
+Par défaut, le modèle *essaie* de respecter le schéma. En mode strict, le
+fournisseur le **contraint** (constrained decoding) : arguments toujours
+conformes, nom d'outil toujours valide :
+
+```crystal
+# classe : drapeau mutable
+tool = CurrencyConverterTool.new
+tool.strict = true
+
+# DSL : paramètre nommé
+tool = LangChain::Core::TypedLambdaTool(ConversionArgs).new(
+  "convert", "Convertisseur", strict: true) { |args| "..." }
+```
+
+La bibliothèque adapte le schéma à chaque fournisseur : OpenAI reçoit
+`function.strict` avec la forme Structured Outputs (tout requis, nilables
+en union `["T", "null"]`), Anthropic reçoit `strict: true` avec la forme à
+omission (champs optionnels par clé absente). Pour un `LambdaTool` au
+schéma brut, la conformité au sous-ensemble supporté vous incombe.
+
 ## 3. Assembler l'agent
 
 ```crystal
