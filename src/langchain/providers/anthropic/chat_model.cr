@@ -16,6 +16,7 @@ module LangChain::Providers
     property top_p : Float64?
     property stop_sequences : Array(String)?
     property bound_tools : Array(Core::Tool)?
+    property tool_choice : Core::ToolChoice?
 
     getter base_url : String
     getter pool : ClientPool
@@ -37,10 +38,17 @@ module LangChain::Providers
         max_retries: @max_retries, timeout: @timeout)
     end
 
-    def bind_tools(tools : Array(Core::Tool)) : Core::BaseChatModel
+    # Retourne une copie liée aux outils donnés (le modèle d'origine est inchangé).
+    # Normalisation : cf. OpenAICompatibleChatModel#bind_tools.
+    #
+    # `tool_choice` contrôle la politique d'appel (cf. `Core::ToolChoice`).
+    # Cas particulier : `ToolChoice.none` — l'API Anthropic n'a pas
+    # d'équivalent, les outils sont alors OMIS du payload (le modèle ne
+    # les voit tout simplement pas).
+    def bind_tools(tools : Array(Core::Tool), tool_choice : Core::ToolChoice? = nil) : Core::BaseChatModel
       clone_model = self.dup
-      # Normalisation : cf. OpenAICompatibleChatModel#bind_tools
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
+      clone_model.tool_choice = tool_choice
       clone_model
     end
 
@@ -226,9 +234,38 @@ module LangChain::Providers
         payload["stop_sequences"] = JSON::Any.new(stop_sequences.map { |s| JSON::Any.new(s) })
       end
       if tools = @bound_tools
-        payload["tools"] = JSON::Any.new(tools.map { |t| anthropic_tool_schema(t) })
+        choice = @tool_choice
+        # `ToolChoice.none` : pas d'équivalent Anthropic — outils omis.
+        unless choice.try(&.none?)
+          payload["tools"] = JSON::Any.new(tools.map { |t| anthropic_tool_schema(t) })
+          payload["tool_choice"] = anthropic_tool_choice(choice, tools) if choice
+        end
+      elsif @tool_choice
+        raise ArgumentError.new(
+          "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
       end
       payload
+    end
+
+    # Format Anthropic : auto / any / tool. Valide au passage qu'un outil
+    # forcé est bien lié (l'API répondrait sinon par un 400 peu lisible).
+    private def anthropic_tool_choice(choice : Core::ToolChoice, tools : Array(Core::Tool)) : JSON::Any
+      case choice.kind
+      in .auto?
+        JSON.parse(%({"type": "auto"}))
+      in .required?
+        JSON.parse(%({"type": "any"}))
+      in .tool?
+        name = choice.tool_name.not_nil!
+        unless tools.any? { |tool| tool.name == name }
+          raise ArgumentError.new(
+            "tool_choice force l'outil '#{name}' mais il n'est pas lié (bind_tools)")
+        end
+        JSON.parse(%({"type": "tool", "name": #{name.to_json}}))
+      in .none?
+        # Non atteint : le cas `none` est traité en amont (outils omis).
+        JSON.parse(%({"type": "auto"}))
+      end
     end
 
     # Convertit le schéma OpenAI (`{type, function: {name, description, parameters}}`)

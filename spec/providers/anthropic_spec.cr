@@ -108,6 +108,63 @@ module LangChain::Providers
       server.close
     end
 
+    it "sérialise tool_choice vers le format Anthropic (auto/any/tool)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.auto)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"]["type"].as_s.should eq("auto")
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.required)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"]["type"].as_s.should eq("any")
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.tool("echo"))
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      forced = JSON.parse(server.last_body)["tool_choice"]
+      forced["type"].as_s.should eq("tool")
+      forced["name"].as_s.should eq("echo")
+      server.close
+    end
+
+    it "omet complètement les outils pour ToolChoice.none (pas d'équivalent API)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.bind_tools([EchoTool.new], Core::ToolChoice.none)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+
+      payload = JSON.parse(server.last_body)
+      payload["tools"]?.should be_nil
+      payload["tool_choice"]?.should be_nil
+      server.close
+    end
+
+    it "valide tool_choice Anthropic : sans outils liés ou outil forcé inconnu" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+
+      model.tool_choice = Core::ToolChoice.required
+      expect_raises(ArgumentError, /exige des outils liés/) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+
+      model.tool_choice = nil
+      bound = model.bind_tools([EchoTool.new], Core::ToolChoice.tool("inconnu"))
+      expect_raises(ArgumentError, /n'est pas lié/) do
+        bound.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.close
+    end
+
     it "stream les text_delta et input_json_delta, et fusionne les tool_calls" do
       server = StubLLMServer.new do |context|
         context.response.headers["Content-Type"] = "text/event-stream"

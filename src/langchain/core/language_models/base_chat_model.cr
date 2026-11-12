@@ -55,6 +55,10 @@ module LangChain::Core
     end
 
     # Association d'outils (retourne une copie liée aux outils).
-    abstract def bind_tools(tools : Array(Tool)) : BaseChatModel
+    #
+    # `tool_choice` contrôle la politique d'appel (`nil` = laisser le modèle
+    # décider, comportement par défaut de l'API) :
+    # `ToolChoice.auto / .none / .required / .tool("nom")`.
+    abstract def bind_tools(tools : Array(Tool), tool_choice : ToolChoice? = nil) : BaseChatModel
   end
 end

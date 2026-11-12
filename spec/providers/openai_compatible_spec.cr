@@ -97,6 +97,71 @@ module LangChain::Providers
       server.close
     end
 
+    it "sérialise tool_choice vers le format OpenAI (auto/none/required/tool)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.auto)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"].as_s.should eq("auto")
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.none)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"].as_s.should eq("none")
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.required)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"].as_s.should eq("required")
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.tool("echo"))
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      forced = JSON.parse(server.last_body)["tool_choice"]
+      forced["type"].as_s.should eq("function")
+      forced["function"]["name"].as_s.should eq("echo")
+
+      # le modèle d'origine reste sans tool_choice
+      model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"]?.should be_nil
+      server.close
+    end
+
+    it "transmet tool_choice au streaming (même build_payload)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "ok"})
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      model.bind_tools([EchoTool.new], Core::ToolChoice.required)
+        .stream([Core::HumanMessage.new("x")] of Core::Message) { |chunk| }
+
+      JSON.parse(server.last_body)["tool_choice"].as_s.should eq("required")
+      server.close
+    end
+
+    it "valide tool_choice : sans outils liés ou outil forcé inconnu" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+
+      model.tool_choice = Core::ToolChoice.required
+      expect_raises(ArgumentError, /exige des outils liés/) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+
+      model.tool_choice = nil
+      bound = model.bind_tools([EchoTool.new], Core::ToolChoice.tool("inconnu"))
+      expect_raises(ArgumentError, /n'est pas lié/) do
+        bound.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.close
+    end
+
     it "lève AuthenticationError sur 401 sans retry" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 401

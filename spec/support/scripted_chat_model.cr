@@ -3,6 +3,7 @@ class ScriptedChatModel < LangChain::Core::BaseChatModel
   property responses : Array(LangChain::Core::AIMessage)
   property calls = [] of Array(LangChain::Core::Message)
   property bound_tools_list = [] of LangChain::Core::Tool
+  property bound_tool_choice : LangChain::Core::ToolChoice? = nil
 
   def initialize(@responses : Array(LangChain::Core::AIMessage) = [] of LangChain::Core::AIMessage)
   end
@@ -16,13 +17,16 @@ class ScriptedChatModel < LangChain::Core::BaseChatModel
     raise NotImplementedError.new("stream non supporté")
   end
 
-  def bind_tools(tools : Array(LangChain::Core::Tool)) : LangChain::Core::BaseChatModel
+  def bind_tools(tools : Array(LangChain::Core::Tool),
+                 tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
     # Trace aussi côté original : la copie retournée à l'agent n'est pas
     # directement observable depuis la spec.
     @bound_tools_list = tools
+    @bound_tool_choice = tool_choice
     copy = ScriptedChatModel.new(@responses)
     copy.calls = @calls
     copy.bound_tools_list = tools
+    copy.bound_tool_choice = tool_choice
     copy
   end
 end

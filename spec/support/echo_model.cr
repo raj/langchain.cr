@@ -9,7 +9,8 @@ class EchoModel < LangChain::Core::BaseChatModel
     raise NotImplementedError.new("stream non supporté par EchoModel")
   end
 
-  def bind_tools(tools : Array(LangChain::Core::Tool)) : LangChain::Core::BaseChatModel
+  def bind_tools(tools : Array(LangChain::Core::Tool),
+                 tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
     self
   end
 end

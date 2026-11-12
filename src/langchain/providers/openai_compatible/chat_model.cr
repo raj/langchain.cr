@@ -17,6 +17,7 @@ module LangChain::Providers
     property top_p : Float64?
     property stop : Array(String)?
     property bound_tools : Array(Core::Tool)?
+    property tool_choice : Core::ToolChoice?
 
     getter base_url : String
     getter client : OpenAICompatible::Client
@@ -44,9 +45,13 @@ module LangChain::Providers
     # Retourne une copie liée aux outils donnés (le modèle d'origine est inchangé).
     # Normalise en Array(Core::Tool) : `bind_tools([MyTool.new])` passe un
     # Array du sous-type (générics invariants).
-    def bind_tools(tools : Array(Core::Tool)) : Core::BaseChatModel
+    #
+    # `tool_choice` contrôle la politique d'appel (cf. `Core::ToolChoice`) ;
+    # `nil` laisse le défaut de l'API (le modèle décide).
+    def bind_tools(tools : Array(Core::Tool), tool_choice : Core::ToolChoice? = nil) : Core::BaseChatModel
       clone_model = self.dup
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
+      clone_model.tool_choice = tool_choice
       clone_model
     end
 
@@ -128,8 +133,35 @@ module LangChain::Providers
       end
       if tools = @bound_tools
         payload["tools"] = JSON::Any.new(tools.map { |t| JSON.parse(t.to_openai_schema.to_json) })
+        if choice = @tool_choice
+          payload["tool_choice"] = serialize_tool_choice(choice, tools)
+        end
+      elsif @tool_choice
+        raise ArgumentError.new(
+          "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
       end
       payload
+    end
+
+    # Format OpenAI « Tools » : "auto" / "none" / "required", ou fonction
+    # précise forcée. Valide au passage qu'un outil forcé est bien lié —
+    # l'API répondrait sinon par un 400 peu lisible.
+    private def serialize_tool_choice(choice : Core::ToolChoice, tools : Array(Core::Tool)) : JSON::Any
+      case choice.kind
+      in .auto?
+        JSON::Any.new("auto")
+      in .none?
+        JSON::Any.new("none")
+      in .required?
+        JSON::Any.new("required")
+      in .tool?
+        name = choice.tool_name.not_nil!
+        unless tools.any? { |tool| tool.name == name }
+          raise ArgumentError.new(
+            "tool_choice force l'outil '#{name}' mais il n'est pas lié (bind_tools)")
+        end
+        JSON.parse(%({"type": "function", "function": {"name": #{name.to_json}}}))
+      end
     end
 
     # Sérialise un Message vers le format OpenAI (dispatch sur le type dynamique).

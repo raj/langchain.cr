@@ -17,10 +17,10 @@ module LangChain::Core
   # n'envoie alors tout simplement pas les outils.
   struct ToolChoice
     enum Kind
-      Auto      # le modèle décide d'appeler ou non (défaut)
-      None      # appels d'outils interdits
-      Required  # au moins un appel d'outil obligatoire
-      Tool      # un outil précis est forcé
+      Auto     # le modèle décide d'appeler ou non (défaut)
+      None     # appels d'outils interdits
+      Required # au moins un appel d'outil obligatoire
+      Tool     # un outil précis est forcé
     end
 
     getter kind : Kind
