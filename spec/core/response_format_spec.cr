@@ -50,6 +50,28 @@ module LangChain::Core
       # strict par défaut
       format.strict.should be_true
     end
+
+    it "ResponseFormat.for génère en mode strict : nilables en union null" do
+      schema = ResponseFormat.for(ForecastArgs).schema.not_nil!
+      # comment : String? → union null + requis
+      schema["properties"]["comment"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
+      schema["required"].as_a.map(&.as_s).should contain("comment")
+      # unit : String = "C" (défaut) → union null ; city (pur) → type concret
+      schema["properties"]["unit"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
+      schema["properties"]["city"]["type"].as_s.should eq("string")
+    end
+
+    it "ResponseFormat.for strict: false génère le schéma non strict" do
+      schema = ResponseFormat.for(ForecastArgs, strict: false).schema.not_nil!
+      schema["additionalProperties"]?.should be_nil
+      schema["required"].as_a.map(&.as_s).should eq(["city", "temp"])
+    end
+
+    it "strictify est idempotent sur un schéma déjà strict" do
+      strict_schema = ResponseFormat.for(ForecastArgs).schema.not_nil!
+      JsonSchemaStrictifier.strictify(strict_schema)
+        .should eq(ResponseFormat.for(ForecastArgs).schema.not_nil!)
+    end
   end
 
   describe JsonSchemaStrictifier do

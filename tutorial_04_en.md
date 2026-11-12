@@ -101,9 +101,12 @@ must include `WithJsonSchema` (compile-time checked) and the model must
 support `with_response_format` (otherwise `NotImplementedError`).
 
 Note: both APIs require strict schemas (`additionalProperties: false`, all
-fields required) — the library transforms the schema automatically
-(`JsonSchemaStrictifier`), which makes nilable or defaulted fields
-mandatory.
+fields required) — the library transforms the schema automatically.
+Optionality stays faithful to the Crystal type: a nilable field (`String?`)
+or one with a default value (`Int32 = 5`) is emitted as a
+`type: [T, "null"]` union — the model may answer `null`, and `from_json`
+accepts it (`nil` or the default kept). Only plain fields stay as mandatory
+concrete types.
 
 You can also constrain the format directly on the model:
 

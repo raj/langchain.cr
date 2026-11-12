@@ -215,6 +215,10 @@ module LangChain::Providers
       schema = rf["json_schema"]["schema"]
       schema["additionalProperties"].as_bool.should be_false
       schema["required"].as_a.map(&.as_s).should contain("unit") # champ à défaut : requis
+      # optionnalité fidèle : nilable (comment) et défaut (unit) en union null
+      schema["properties"]["comment"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
+      schema["properties"]["unit"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
+      schema["properties"]["temp"]["type"].as_s.should eq("integer")
       server.close
     end
 

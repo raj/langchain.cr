@@ -1095,9 +1095,16 @@ end
 ```
 > **Fait** : `StructuredOutputRunnable(T).new(model, native: true)` délègue
 > la contrainte à l'API via `with_response_format(ResponseFormat.for(T))`
-> (OpenAI `json_schema`, Anthropic `output_config`) — schéma strictifié par
-> `JsonSchemaStrictifier`, prompt système conservé comme mode par défaut.
-> T doit inclure `WithJsonSchema` (garde à la compilation sur `native`).
+> (OpenAI `json_schema`, Anthropic `output_config`) — prompt système
+> conservé comme mode par défaut. T doit inclure `WithJsonSchema` (garde à
+> la compilation sur `native`).
+>
+> **Fait (suite)** : le générateur produit directement le format strict
+> (`json_schema(strict: true)`) — tous les champs requis, nilables et champs
+> à défaut en union `type: [T, "null"]` (fidèle aux capacités de
+> `from_json` : `nil` / défaut conservé), `additionalProperties: false`.
+> `JsonSchemaStrictifier` reste pour les schémas bruts (idempotent sur les
+> schémas déjà stricts).
 
 ---
 

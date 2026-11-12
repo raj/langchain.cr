@@ -18,11 +18,14 @@ module LangChain::Core
   # `StructuredOutputRunnable` le contient déjà).
   #
   # NB (schémas stricts) : les deux APIs en mode schéma exigent
-  # `additionalProperties: false` et TOUS les champs dans `required` — le
-  # générateur `WithJsonSchema` ne produit ni l'un ni l'autre, d'où
-  # `JsonSchemaStrictifier` appliqué automatiquement par les adaptateurs.
-  # Conséquence : un champ nilable ou doté d'une valeur par défaut devient
-  # OBLIGATOIRE dans la sortie contrainte (il n'émet pas `type: [T, "null"]`).
+  # `additionalProperties: false` et TOUS les champs dans `required`. Pour
+  # un schéma issu de `ResponseFormat.for(T)`, le générateur produit ce
+  # format directement (mode strict) ET exprime l'optionnalité fidèlement :
+  # nilables et champs à valeur par défaut émettent `type: [T, "null"]`
+  # (`from_json` accepte `null` dans les deux cas), les champs purs restent
+  # à type concret. Pour un schéma BRUT (passé à `json_schema`),
+  # `JsonSchemaStrictifier` fait ce qu'il peut a posteriori : champs tous
+  # requis, mais l'optionnalité par union null est alors à votre charge.
   struct ResponseFormat
     enum Kind
       Text       # pas de contrainte (défaut des APIs)
@@ -60,12 +63,18 @@ module LangChain::Core
     # Factory adossée à un type incluant `WithJsonSchema` (vérifié à la
     # compilation) : le schéma est celui que le type génère déjà pour les
     # outils. Le nom par défaut est le type en snake_case.
+    #
+    # En `strict` (défaut), le schéma est généré en MODE STRICT
+    # (`json_schema(strict: true)`) : tous les champs requis, nilables et
+    # champs à défaut en union `type: [T, "null"]` (optionnalité fidèle aux
+    # capacités de `from_json`), `additionalProperties: false` — la
+    # re-strictification par `JsonSchemaStrictifier` est idempotente.
     def self.for(type : T.class, *, name : String? = nil,
                  strict : Bool = true) : self forall T
       {% unless T < ::LangChain::Core::WithJsonSchema %}
         {{ raise "#{T} doit inclure LangChain::Core::WithJsonSchema pour ResponseFormat.for(#{T}) — self.json_schema manquant" }}
       {% end %}
-      json_schema({{ T }}.json_schema,
+      json_schema({{ T }}.json_schema(strict: strict),
         name: name || {{ T.stringify.underscore }}, strict: strict)
     end
 

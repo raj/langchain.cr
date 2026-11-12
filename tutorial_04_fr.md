@@ -102,8 +102,11 @@ supporter `with_response_format` (sinon `NotImplementedError`).
 
 À noter : les APIs exigent des schémas stricts (`additionalProperties:
 false`, tous les champs requis) — la bibliothèque transforme le schéma
-automatiquement (`JsonSchemaStrictifier`), ce qui rend obligatoires les
-champs nilables ou dotés d'une valeur par défaut.
+automatiquement. L'optionnalité reste fidèle au type Crystal : un champ
+nilable (`String?`) ou doté d'une valeur par défaut (`Int32 = 5`) est émis
+en union `type: [T, "null"]` — le modèle peut répondre `null`, `from_json`
+l'accepte (`nil` ou défaut conservé). Seuls les champs purs restent à type
+concret obligatoire.
 
 Vous pouvez aussi contraindre le format directement sur le modèle :
 
