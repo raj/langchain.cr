@@ -54,7 +54,8 @@ module LangChain::Providers
 
     def invoke(input : Core::PromptValue, config : Core::RunnableConfig? = nil) : Core::AIMessage
       payload = build_payload(input.to_messages, stream: false)
-      response = @client.post_json("/chat/completions", payload.to_json)
+      response = @client.post_json("/chat/completions", payload.to_json,
+        timeout: config.try(&.timeout))
       parse_chat_response(response.body)
     end
 
@@ -66,9 +67,7 @@ module LangChain::Providers
     def stream(messages : Array(Core::Message), &block : Core::AIMessageChunk ->) : Core::AIMessage
       payload = build_payload(messages, stream: true)
       full_content = String::Builder.new
-      tool_ids = Hash(Int32, String).new
-      tool_names = Hash(Int32, String).new
-      tool_args = Hash(Int32, String::Builder).new
+      tool_acc = StreamingToolCallAccumulator.new
 
       @client.post_stream("/chat/completions", payload.to_json) do |response|
         SSEReader.each_event(response.body_io) do |event_json|
@@ -87,22 +86,16 @@ module LangChain::Providers
             chunks = Array(Core::ToolCallChunk).new
             tool_calls.each do |tc|
               index = tc["index"].as_i
-              if id = tc["id"]?.try(&.as_s?)
-                tool_ids[index] = id
-              end
-              if fn = tc["function"]?
-                if name = fn["name"]?.try(&.as_s?)
-                  tool_names[index] = name
-                end
-                if args = fn["arguments"]?.try(&.as_s?)
-                  (tool_args[index] ||= String::Builder.new) << args
-                end
-              end
+              function = tc["function"]?
+              id = tc["id"]?.try(&.as_s?)
+              name = function.try(&.["name"]?).try(&.as_s?)
+              arguments_delta = function.try(&.["arguments"]?).try(&.as_s?)
+              tool_acc.update(index, id, name, arguments_delta)
               chunks << Core::ToolCallChunk.new(
                 index: index,
-                id: tool_ids[index]?,
-                name: tool_names[index]?,
-                arguments_delta: tc["function"]?.try(&.["arguments"]?).try(&.as_s?)
+                id: tool_acc.id?(index),
+                name: tool_acc.name?(index),
+                arguments_delta: arguments_delta
               )
             end
             yield Core::AIMessageChunk.new("", chunks) unless chunks.empty?
@@ -110,9 +103,7 @@ module LangChain::Providers
         end
       end
 
-      tool_calls = tool_ids.keys.sort.map do |i|
-        Core::ToolCall.new(tool_ids[i], tool_names[i], final_arguments(tool_args[i]?))
-      end
+      tool_calls = tool_acc.to_tool_calls
       Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls)
     end
 
@@ -162,9 +153,20 @@ module LangChain::Providers
 
     # --- Parsing des réponses ---
 
+    # Défensif : un statut 2xx ne garantit pas un corps OpenAI valide (proxys,
+    # passerelles d'entreprise, ...). Toute structure inattendue est
+    # normalisée en `Errors::MalformedResponseError` plutôt qu'en
+    # `KeyError`/`TypeCastError` bruts.
     private def parse_chat_response(body : String) : Core::AIMessage
-      data = JSON.parse(body)
-      message = data["choices"][0]["message"]
+      begin
+        data = JSON.parse(body)
+      rescue ex : JSON::ParseException
+        raise Errors::MalformedResponseError.new("Corps de réponse non JSON", body)
+      end
+      message = data["choices"]?.try(&.as_a?).try(&.first?).try(&.["message"]?)
+      unless message
+        raise Errors::MalformedResponseError.new("Réponse sans choices[0].message", body)
+      end
       content = message["content"]?.try(&.as_s?) || ""
       tool_calls = message["tool_calls"]?.try(&.as_a?).try &.map do |tc|
         Core::ToolCall.new(
@@ -181,13 +183,6 @@ module LangChain::Providers
         )
       end
       Core::AIMessage.new(content, tool_calls, usage)
-    end
-
-    # Arguments finaux d'un appel d'outil reconstitué du streaming.
-    # Ollama/vLLM n'émettent parfois aucun fragment d'arguments : défaut "{}".
-    private def final_arguments(builder : String::Builder?) : String
-      args = builder.try(&.to_s)
-      args.nil? || args.empty? ? "{}" : args
     end
   end
 end

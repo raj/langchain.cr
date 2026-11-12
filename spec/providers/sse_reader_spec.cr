@@ -31,6 +31,13 @@ module LangChain::Providers
       events.should eq(["bonjour"])
     end
 
+    it "accepte data: sans espace après les deux-points (spec SSE)" do
+      io = IO::Memory.new(%(data:{"compact":true}\n\ndata: suite\n\n))
+      events = [] of String
+      SSEReader.each_event(io) { |e| events << e }
+      events.should eq([%({"compact":true}), "suite"])
+    end
+
     it "lit un vrai flux HTTP de bout en bout" do
       server = StubLLMServer.new do |context|
         context.response.headers["Content-Type"] = "text/event-stream"

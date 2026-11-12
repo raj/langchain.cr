@@ -12,6 +12,8 @@ class StubLLMServer
   property last_authorization : String = ""
   property last_path : String = ""
   property last_headers : HTTP::Headers = HTTP::Headers.new
+  # Historique de TOUS les corps de requête (assertions sur les lots).
+  getter bodies = [] of String
 
   @handler : HTTP::Server::Context -> Nil
   @connection_keys = Set(String).new
@@ -55,6 +57,7 @@ class StubLLMServer
     @connection_keys << key
     @request_count += 1
     @last_body = context.request.body.try(&.gets_to_end) || ""
+    @bodies << @last_body
     @last_authorization = context.request.headers["Authorization"]? || ""
     @last_path = context.request.path
     @last_headers = context.request.headers.dup

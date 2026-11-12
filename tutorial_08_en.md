@@ -65,6 +65,13 @@ or MCP tools.
 
 ## 4. Under the hood
 
+- On construction, the client performs the protocol handshake
+  (`initialize` → `notifications/initialized`) — MCP servers reject
+  requests before this exchange;
+- responses are matched by `id`: server notifications (logs, progress) and
+  late responses are ignored without shifting the exchanges;
+- every read is bounded by a timeout (`MCPTimeoutError` if the server stays
+  silent, 60 s by default, configurable);
 - JSON-RPC requests (`tools/list`, `tools/call`) are sent with an atomic
   incremental `id`, guarded by a mutex (multi-fiber safe);
 - definitions are parsed through `MCP::ToolDefinition` (mapping

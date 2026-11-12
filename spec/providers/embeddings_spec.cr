@@ -90,6 +90,29 @@ module LangChain::Providers
       server.close
     end
 
+    it "découpe automatiquement les grandes listes en lots de batch_size" do
+      # Le corps de requête est consommé par le stub avant le handler :
+      # la réponse est taillée d'après le n° d'appel (100, 100, 50), et les
+      # tailles RÉELLES des lots sont vérifiées via `server.bodies`.
+      call_count = 0
+      server = StubLLMServer.new do |context|
+        call_count += 1
+        count = call_count == 3 ? 50 : 100 # 3e lot = reste
+        offset = (call_count - 1) * 100    # position globale du lot
+        context.response.print openai_embeddings_response((offset...offset + count).map { |i| [i.to_f64] })
+      end.start
+
+      embeddings = OpenAICompatibleEmbeddings.new(
+        "model", api_key: "k", base_url: server.base_url, batch_size: 100
+      )
+      vectors = embeddings.embed_documents((0..249).map(&.to_s)) # 250 → 3 lots
+
+      vectors.size.should eq(250)
+      vectors.map(&.first).should eq((0..249).map { |i| i.to_f64 }) # ordre global préservé
+      server.bodies.map { |b| JSON.parse(b)["input"].as_a.size }.should eq([100, 100, 50])
+      server.close
+    end
+
     it "supporte OllamaEmbeddings avec base_url par défaut" do
       ollama = OllamaEmbeddings.new("nomic-embed-text")
       ollama.model.should eq("nomic-embed-text")

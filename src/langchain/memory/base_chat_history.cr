@@ -27,9 +27,21 @@ module LangChain::Memory
       messages.to_json
     end
 
-    # Désérialisation polymorphe s'appuyant sur Core::Message.parse.
-    def self.from_json(json : String) : Array(Core::Message)
-      Array(Core::Message).from_json(json)
+    # Charge une conversation sérialisée (via `to_json`) DANS cette instance :
+    # le contenu courant est remplacé. Retourne `self` pour chaîner.
+    #
+    # ```
+    # history = InMemoryChatHistory.new.from_json(json)
+    # memory = WindowBufferMemory.new(k: 5).from_json(json) # fenêtre respectée
+    # ```
+    #
+    # `WindowBufferMemory` ne conserve ainsi que ses k derniers messages au
+    # chargement — la sémantique de la fenêtre glissante est préservée.
+    def from_json(json : String) : self
+      parsed = Array(Core::Message).from_json(json)
+      clear
+      parsed.each { |message| add_message(message) }
+      self
     end
   end
 end

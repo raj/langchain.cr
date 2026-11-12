@@ -2,8 +2,13 @@ module LangChain::Providers
   # Modèle d'embeddings pour tout endpoint compatible OpenAI (`POST {base_url}/embeddings`).
   # Couvre OpenAI, Ollama `/v1`, vLLM, et d'autres fournisseurs compatibles.
   class OpenAICompatibleEmbeddings < RAG::BaseEmbeddings
+    # Les APIs limitent le nombre d'inputs par requête (OpenAI : 2048) —
+    # `embed_documents` découpe automatiquement en lots de `batch_size`.
+    DEFAULT_BATCH_SIZE = 128
+
     property model : String
     property dimensions : Int32?
+    property batch_size : Int32
 
     getter base_url : String
     getter client : OpenAICompatible::Client
@@ -17,6 +22,7 @@ module LangChain::Providers
       @dimensions : Int32? = nil,
       @timeout : Time::Span = 60.seconds,
       @max_retries : Int32 = 3,
+      @batch_size : Int32 = DEFAULT_BATCH_SIZE,
     )
       @client = OpenAICompatible::Client.new(
         URI.parse(@base_url),
@@ -28,10 +34,18 @@ module LangChain::Providers
 
     def embed_documents(texts : Array(String)) : Array(Array(Float64))
       return [] of Array(Float64) if texts.empty?
+      texts.each_slice(@batch_size).flat_map { |batch| embed_batch(batch) }.to_a
+    end
 
+    def embed_query(text : String) : Array(Float64)
+      res = embed_documents([text])
+      res.first? || [] of Float64
+    end
+
+    private def embed_batch(batch : Array(String)) : Array(Array(Float64))
       body_hash = {
         "model" => JSON::Any.new(@model),
-        "input" => JSON::Any.new(texts.map { |t| JSON::Any.new(t) }),
+        "input" => JSON::Any.new(batch.map { |t| JSON::Any.new(t) }),
       } of String => JSON::Any
 
       if dims = @dimensions
@@ -45,11 +59,6 @@ module LangChain::Providers
       items.map do |item|
         item["embedding"].as_a.map(&.as_f)
       end
-    end
-
-    def embed_query(text : String) : Array(Float64)
-      res = embed_documents([text])
-      res.first? || [] of Float64
     end
   end
 end

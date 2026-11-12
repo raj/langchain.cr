@@ -17,6 +17,9 @@ class ScriptedChatModel < LangChain::Core::BaseChatModel
   end
 
   def bind_tools(tools : Array(LangChain::Core::Tool)) : LangChain::Core::BaseChatModel
+    # Trace aussi côté original : la copie retournée à l'agent n'est pas
+    # directement observable depuis la spec.
+    @bound_tools_list = tools
     copy = ScriptedChatModel.new(@responses)
     copy.calls = @calls
     copy.bound_tools_list = tools

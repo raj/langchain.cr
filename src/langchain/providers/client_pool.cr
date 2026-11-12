@@ -51,13 +51,33 @@ module LangChain::Providers
       end
     end
 
+    # Applique un délai max de lecture/écriture socket à LA requête en cours
+    # (`RunnableConfig#timeout` propagé par les providers). Le client est
+    # emprunté en exclusivité : la mutation est sûre, et les délais du pool
+    # sont restaurés systématiquement ensuite.
+    private def with_request_timeout(client : HTTP::Client, timeout : Time::Span?, & : -> T) forall T
+      return yield if timeout.nil?
+      client.read_timeout = timeout
+      client.write_timeout = timeout
+      begin
+        yield
+      ensure
+        client.read_timeout = @timeout
+        client.write_timeout = @timeout
+      end
+    end
+
     # POST JSON non streamant, avec retries et levée d'erreur typée.
+    # `timeout` : délai max de lecture/écriture socket pour CHAQUE tentative.
     def post_json(path : String, body : String, headers : HTTP::Headers,
-                  max_retries : Int32 = @max_retries) : HTTP::Client::Response
+                  max_retries : Int32 = @max_retries,
+                  timeout : Time::Span? = nil) : HTTP::Client::Response
       attempt = 0
       loop do
         response = with_client do |client|
-          client.post(path, headers: headers, body: body)
+          with_request_timeout(client, timeout) do
+            client.post(path, headers: headers, body: body)
+          end
         end
         return response if response.status.success?
 
@@ -67,34 +87,41 @@ module LangChain::Providers
         end
         sleep backoff_delay(response, attempt)
       end
+    rescue ex : IO::TimeoutError
+      raise Errors::TimeoutError.new("Délai dépassé (#{timeout.try(&.total_seconds)}s) sur POST #{path}")
     end
 
     # POST JSON streamant (SSE). Le bloc reçoit la réponse dont le
     # `body_io` se lit au fil de l'eau. Les statuts retryables sont
     # consommés (corps vidé) puis retentis ; toute autre erreur est levée
     # avant l'appel au bloc. Bloc transmis par `yield` (forwarding).
+    # `timeout` : délai max entre lectures/écritures socket (flux SSE :
+    # un silence plus long que `timeout` interrompt le flux).
     def post_stream(path : String, body : String, headers : HTTP::Headers,
                     max_retries : Int32 = @max_retries,
+                    timeout : Time::Span? = nil,
                     & : HTTP::Client::Response -> T) : T forall T
       attempt = 0
       loop do
         retried = false
         delay = DEFAULT_BASE_DELAY.seconds
         result = with_client do |client|
-          client.post(path, headers: headers, body: body) do |response|
-            if response.status.success?
-              yield response
-            elsif retryable?(response)
-              attempt += 1
-              body_text = error_body(response)
-              if attempt >= max_retries
-                raise_errors!(response, body_text)
+          with_request_timeout(client, timeout) do
+            client.post(path, headers: headers, body: body) do |response|
+              if response.status.success?
+                yield response
+              elsif retryable?(response)
+                attempt += 1
+                body_text = error_body(response)
+                if attempt >= max_retries
+                  raise_errors!(response, body_text)
+                end
+                delay = backoff_delay(response, attempt)
+                retried = true
+                nil
+              else
+                raise_errors!(response, error_body(response))
               end
-              delay = backoff_delay(response, attempt)
-              retried = true
-              nil
-            else
-              raise_errors!(response, error_body(response))
             end
           end
         end
@@ -104,9 +131,15 @@ module LangChain::Providers
         end
         sleep delay
       end
+    rescue ex : IO::TimeoutError
+      raise Errors::TimeoutError.new("Délai dépassé (#{timeout.try(&.total_seconds)}s) sur POST #{path} (stream)")
     end
 
     # Ferme toutes les connexions inactives du pool (au mieux — best effort).
+    #
+    # NB : après `close`, une requête en cours qui rendrait son client au
+    # pool lèverait `Channel::ClosedError` dans sa fiber — n'appelez `close`
+    # qu'une fois tout le travail arrêté.
     def close : Nil
       loop do
         client = select

@@ -34,7 +34,10 @@ module LangChain::Core
 
     private def self.from_pull(pull : JSON::PullParser) : Message
       raw = pull.read_raw
-      role = JSON.parse(raw)["role"].as_s
+      role = JSON.parse(raw)["role"]?.try(&.as_s?)
+      unless role
+        raise ArgumentError.new("Message sans champ 'role' : #{raw.each_char.first(80).join}")
+      end
       case role
       when "system"    then SystemMessage.from_json(raw)
       when "user"      then HumanMessage.from_json(raw)

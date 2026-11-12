@@ -26,16 +26,15 @@ module LangChain::Core
       @tools.size
     end
 
-    # Exécute un outil par nom ; toute erreur est normalisée en
-    # `Errors::ToolExecutionError` (sauf `ToolNotFoundError`).
-    # Les `ToolExecutionError` existantes sont relancées telles quelles —
-    # elles portent déjà le contexte (évite la double mention du nom).
+    # Exécute un outil par nom. Les erreurs déjà typées de la bibliothèque
+    # (`Errors::...` — p.ex. `ToolExecutionError` d'un TypedTool, `MCPError`
+    # d'un outil distant) sont relancées telles quelles : elles portent déjà
+    # leur contexte. Toute autre exception est normalisée en
+    # `Errors::ToolExecutionError`.
     def execute(name : String, arguments_json : String) : String
-      tool = self[name]
-      tool.call(arguments_json)
-    rescue ex : Errors::ToolNotFoundError | Errors::ToolExecutionError
-      raise ex
+      self[name].call(arguments_json)
     rescue ex : Exception
+      raise ex if ex.is_a?(Errors::Error)
       raise Errors::ToolExecutionError.new(
         "Outil '#{name}' : #{ex.class} — #{ex.message}")
     end

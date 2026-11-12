@@ -67,6 +67,12 @@ describe LangChain::Core::Message do
       end
     end
 
+    it "rejette un message sans champ role avec une erreur explicite" do
+      expect_raises(ArgumentError, /sans champ 'role'/) do
+        LangChain::Core::Message.parse(%({"content":"sans rôle"}))
+      end
+    end
+
     it "relit une conversation complète via Array(Message).from_json" do
       original = build_conversation
       parsed = Array(LangChain::Core::Message).from_json(original.to_json)

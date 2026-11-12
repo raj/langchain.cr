@@ -228,5 +228,43 @@ module LangChain::Providers
       peak.should be <= 2
       server.close
     end
+
+    it "lève MalformedResponseError sur un 200 avec JSON inattendu" do
+      server = StubLLMServer.new do |context|
+        context.response.print %({"status": "ok"})
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::MalformedResponseError, /sans choices\[0\]\.message/) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.close
+    end
+
+    it "lève MalformedResponseError sur un 200 avec corps non-JSON (proxy)" do
+      server = StubLLMServer.new do |context|
+        context.response.print "<html>Bad Gateway</html>"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::MalformedResponseError, /non JSON/) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.close
+    end
+
+    it "applique le timeout de RunnableConfig (TimeoutError)" do
+      server = StubLLMServer.new do |context|
+        sleep 200.milliseconds
+        context.response.print openai_completion("trop tard")
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      config = Core::RunnableConfig.new(timeout: 30.milliseconds)
+      expect_raises(Errors::TimeoutError, /Délai dépassé/) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message, config)
+      end
+      server.close
+    end
   end
 end

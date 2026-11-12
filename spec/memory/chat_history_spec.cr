@@ -21,15 +21,24 @@ module LangChain::Memory
       history.add_ai_message("Il est midi.")
 
       json = history.to_json
-      restored = BaseChatHistory.from_json(json)
+      restored = InMemoryChatHistory.new.from_json(json)
 
-      restored.size.should eq(3)
-      restored[0].should be_a(Core::SystemMessage)
-      restored[0].content.should eq("Tu es un assistant.")
-      restored[1].should be_a(Core::HumanMessage)
-      restored[1].content.should eq("Quelle heure est-il ?")
-      restored[2].should be_a(Core::AIMessage)
-      restored[2].content.should eq("Il est midi.")
+      restored.should be_a(InMemoryChatHistory)
+      restored.messages.size.should eq(3)
+      restored.messages[0].should be_a(Core::SystemMessage)
+      restored.messages[0].content.should eq("Tu es un assistant.")
+      restored.messages[1].should be_a(Core::HumanMessage)
+      restored.messages[1].content.should eq("Quelle heure est-il ?")
+      restored.messages[2].should be_a(Core::AIMessage)
+      restored.messages[2].content.should eq("Il est midi.")
+    end
+
+    it "remplace le contenu existant au chargement" do
+      history = InMemoryChatHistory.new
+      history.add_user_message("ancien tour")
+
+      history.from_json(%([{"role":"user","content":"a"},{"role":"assistant","content":"b"}]))
+      history.messages.map(&.content).should eq(["a", "b"])
     end
 
     it "vide l'historique avec clear" do
@@ -64,9 +73,9 @@ module LangChain::Memory
       memory.add_ai_message("2")
       memory.add_user_message("3")
 
-      restored = BaseChatHistory.from_json(memory.to_json)
-      restored.size.should eq(2)
-      restored.map(&.content).should eq(["2", "3"])
+      restored = WindowBufferMemory.new(k: 2).from_json(memory.to_json)
+      restored.messages.size.should eq(2)
+      restored.messages.map(&.content).should eq(["2", "3"])
     end
   end
 end

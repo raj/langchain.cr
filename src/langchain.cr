@@ -18,8 +18,9 @@ require "./langchain/core/token_usage"
 require "./langchain/core/tool_call"
 require "./langchain/core/message"
 
-# Cœur : outils (contrat de base + DSL typé + registre)
+# Cœur : outils (contrat de base + DSL typé + registre + politique tool_choice)
 require "./langchain/core/tools/base_tool"
+require "./langchain/core/tools/tool_choice"
 require "./langchain/core/tools/json_schema"
 require "./langchain/core/tools/typed_tool"
 require "./langchain/core/tools/tool_registry"
@@ -43,6 +44,7 @@ require "./langchain/core/documents/document"
 # Cœur : output parsers
 require "./langchain/core/output_parsers/base_parser"
 require "./langchain/core/output_parsers/string_parser"
+require "./langchain/core/output_parsers/json_sanitizer"
 require "./langchain/core/output_parsers/json_parser"
 require "./langchain/core/output_parsers/serializable_parser"
 
@@ -60,6 +62,7 @@ require "./langchain/rag/retrievers/vector_retriever"
 # Fournisseurs (providers)
 require "./langchain/providers/client_pool"
 require "./langchain/providers/sse_reader"
+require "./langchain/providers/streaming_tool_accumulator"
 require "./langchain/providers/openai_compatible/client"
 require "./langchain/providers/openai_compatible/chat_model"
 require "./langchain/providers/openai_compatible/embeddings"

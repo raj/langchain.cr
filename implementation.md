@@ -1343,8 +1343,13 @@ module LangChain::Memory
       messages.to_json
     end
 
-    def self.from_json(json : String) : Array(Core::Message)
-      Array(Core::Message).from_json(json) # via la fabrique polymorphe (§2.1)
+    # Chargement DANS cette instance (via la fabrique polymorphe, §2.1) —
+    # `WindowBufferMemory` conserve ainsi sa fenêtre glissante au chargement.
+    def from_json(json : String) : self
+      parsed = Array(Core::Message).from_json(json)
+      clear
+      parsed.each { |message| add_message(message) }
+      self
     end
   end
 end

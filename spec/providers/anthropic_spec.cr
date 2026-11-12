@@ -168,5 +168,44 @@ module LangChain::Providers
       end
       server.close
     end
+
+    it "regroupe les tool_result consécutifs dans un SEUL message user (appels parallèles)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      tc1 = Core::ToolCall.new("toolu_1", "weather", %q({"city": "Paris"}))
+      tc2 = Core::ToolCall.new("toolu_2", "time", "{}")
+      msgs = [] of Core::Message
+      msgs << Core::HumanMessage.new("météo et heure ?")
+      msgs << Core::AIMessage.new("", tool_calls: [tc1, tc2])
+      msgs << Core::ToolMessage.new("20°C", tool_call_id: "toolu_1", name: "weather")
+      msgs << Core::ToolMessage.new("14h", tool_call_id: "toolu_2", name: "time")
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.invoke(msgs)
+
+      sent = JSON.parse(server.last_body)["messages"].as_a
+      sent.size.should eq(3) # user, assistant(2 tool_use), user(2 tool_result)
+      grouped = sent[2]
+      grouped["role"].as_s.should eq("user")
+      grouped["content"].as_a.size.should eq(2)
+      grouped["content"][0]["type"].as_s.should eq("tool_result")
+      grouped["content"][0]["tool_use_id"].as_s.should eq("toolu_1")
+      grouped["content"][1]["tool_use_id"].as_s.should eq("toolu_2")
+      server.close
+    end
+
+    it "lève MalformedResponseError sur un 200 avec corps inattendu" do
+      server = StubLLMServer.new do |context|
+        context.response.print %({"status": "ok"})
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::MalformedResponseError, /sans tableau content/) do
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      end
+      server.close
+    end
   end
 end

@@ -9,6 +9,13 @@ module LangChain::Core
   # → object (récursif), autres → schéma libre. Un ivar nilable ou doté
   # d'une valeur par défaut n'est pas listé dans `required`.
   #
+  # ## Limites connues
+  # - Les unions (`Int32 | String`) sont mappées sur le PREMIER type non
+  #   nil de l'union — le schéma généré est alors approximatif.
+  # - `Array(T)` produit `{"type": "array"}` sans `items` (le type des
+  #   éléments n'est pas décrit).
+  # - Les enums et `Hash(...)` tombent dans le cas « schéma libre ».
+  #
   # ```
   # struct CalculatorArgs
   #   include JSON::Serializable

@@ -66,7 +66,14 @@ classes Crystal locales ou des outils MCP.
 
 ## 4. Sous le capot
 
-- Les requêtes JSON-RPC (`tools/list`, `tools/call`) partent avec un `id`
+- À la construction, le client effectue le handshake protocolaire
+  (`initialize` → `notifications/initialized`) — les serveurs MCP refusent
+  les requêtes avant cet échange ;
+- les réponses sont appariées par `id` : les notifications serveur (logs,
+  progression) et réponses tardives sont ignorées sans décaler les échanges ;
+- chaque lecture est bornée par un timeout (`MCPTimeoutError` si le serveur
+  reste muet, 60 s par défaut, configurable) ;
+- les requêtes JSON-RPC (`tools/list`, `tools/call`) partent avec un `id`
   incrémental atomique, protégées par un mutex (usage multi-fibers sûr) ;
 - les définitions sont relues via `MCP::ToolDefinition` (mapping
   `inputSchema` → `input_schema`) ;

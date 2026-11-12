@@ -26,6 +26,17 @@ module LangChain::MCP
     end
   end
 
+  # Notification JSON-RPC 2.0 (sans id — aucune réponse attendue).
+  struct JSONRPCNotification
+    include JSON::Serializable
+
+    getter jsonrpc : String = "2.0"
+    getter method : String
+
+    def initialize(@method : String)
+    end
+  end
+
   # Erreur JSON-RPC 2.0.
   struct JSONRPCError
     include JSON::Serializable

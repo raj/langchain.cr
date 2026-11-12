@@ -134,6 +134,50 @@ module LangChain::Agents
       last_call_messages.map(&.content).should contain("Enchanté Bob !")
       last_call_messages.map(&.content).should contain("Quel est mon prénom ?")
     end
+
+    it "expose au modèle un outil enregistré APRÈS la création de l'agent" do
+      registry = Core::ToolRegistry.new
+      model = ScriptedChatModel.new([Core::AIMessage.new("ok")])
+
+      agent = ToolCallingAgent.new(model: model, tools: registry)
+      # Enregistrement tardif : le re-binding par run doit l'exposer au modèle.
+      registry.register(Core::LambdaTool.new("late_tool", "Enregistré tardivement") { "ok" })
+
+      agent.run("question")
+      model.bound_tools_list.map(&.name).should contain("late_tool")
+    end
+
+    it "n'enregistre pas le tour dans la mémoire si l'agent échoue" do
+      registry = Core::ToolRegistry.new
+      registry.register(Core::LambdaTool.new("loop_tool", "Outil en boucle") { "ok" })
+      history = Memory::InMemoryChatHistory.new
+
+      infinite_tool_call = -> {
+        Core::AIMessage.new(
+          "",
+          tool_calls: [Core::ToolCall.new(
+            id: "call_inf",
+            name: "loop_tool",
+            arguments: "{}"
+          )]
+        )
+      }
+      model = ScriptedChatModel.new((1..10).map { infinite_tool_call.call })
+
+      agent = ToolCallingAgent.new(
+        model: model,
+        tools: registry,
+        history: history,
+        max_iterations: 3
+      )
+
+      expect_raises(Errors::AgentMaxIterationsError) do
+        agent.run("Boucle infinie")
+      end
+
+      # Pas de question orpheline sans réponse dans l'historique.
+      history.messages.should be_empty
+    end
   end
 
   describe AgentExecutor do

@@ -49,8 +49,11 @@ module LangChain::Providers
     def invoke(input : Core::PromptValue, config : Core::RunnableConfig? = nil) : Core::AIMessage
       system, messages = convert_messages(input.to_messages)
       payload = build_payload(messages, system, stream: false)
-      response = @pool.post_json("/v1/messages", payload.to_json, headers)
+      response = @pool.post_json("/v1/messages", payload.to_json, headers,
+        timeout: config.try(&.timeout))
       parse_response(response.body)
+    rescue ex : Errors::AuthenticationError
+      raise Errors::AuthenticationError.new(ex.status_code, "#{ex.message}#{auth_hint}")
     end
 
     # --- Streaming : text_delta + input_json_delta (fusion par index) ---
@@ -59,9 +62,7 @@ module LangChain::Providers
       system, conversation = convert_messages(messages)
       payload = build_payload(conversation, system, stream: true)
       full_content = String::Builder.new
-      tool_ids = Hash(Int32, String).new
-      tool_names = Hash(Int32, String).new
-      tool_args = Hash(Int32, String::Builder).new
+      tool_acc = StreamingToolCallAccumulator.new
 
       @pool.post_stream("/v1/messages", payload.to_json, headers) do |response|
         SSEReader.each_event(response.body_io) do |event_json|
@@ -74,9 +75,7 @@ module LangChain::Providers
             index = event["index"].as_i
             id = content_block["id"].as_s
             name = content_block["name"].as_s
-            tool_ids[index] = id
-            tool_names[index] = name
-            tool_args[index] ||= String::Builder.new
+            tool_acc.start(index, id, name)
             yield Core::AIMessageChunk.new("", [Core::ToolCallChunk.new(
               index: index,
               id: id,
@@ -95,11 +94,11 @@ module LangChain::Providers
             when "input_json_delta"
               index = event["index"].as_i
               partial = delta["partial_json"]?.try(&.as_s?).to_s
-              (tool_args[index] ||= String::Builder.new) << partial
+              tool_acc.append_arguments(index, partial)
               yield Core::AIMessageChunk.new("", [Core::ToolCallChunk.new(
                 index: index,
-                id: tool_ids[index]?,
-                name: tool_names[index]?,
+                id: tool_acc.id?(index),
+                name: tool_acc.name?(index),
                 arguments_delta: partial
               )])
             end
@@ -107,45 +106,64 @@ module LangChain::Providers
         end
       end
 
-      tool_calls = tool_ids.keys.sort.map do |i|
-        args = tool_args[i]?.try(&.to_s)
-        Core::ToolCall.new(tool_ids[i], tool_names[i], args.nil? || args.empty? ? "{}" : args)
-      end
+      tool_calls = tool_acc.to_tool_calls
       Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls)
+    rescue ex : Errors::AuthenticationError
+      raise Errors::AuthenticationError.new(ex.status_code, "#{ex.message}#{auth_hint}")
     end
 
     # --- Conversion des messages ---
 
     # Sépare le message système (champ dédié) et convertit le reste en blocs
     # Anthropic. Les `ToolMessage` deviennent des blocs `tool_result` dans un
-    # message `user` (contrainte de l'API).
+    # message `user` (contrainte de l'API) ; les tool_result CONSÉCUTIFS —
+    # appels d'outils parallèles — sont regroupés dans un SEUL message user,
+    # comme le recommande l'API Anthropic.
     private def convert_messages(messages : Array(Core::Message)) : Tuple(String?, Array(JSON::Any))
       system_parts = [] of String
       conversation = [] of JSON::Any
+      pending_results = [] of JSON::Any
+
       messages.each do |message|
+        if message.is_a?(Core::ToolMessage)
+          pending_results << tool_result_block(message)
+          next
+        end
+        flush_tool_results!(conversation, pending_results)
         case message
         when Core::SystemMessage
           system_parts << message.content
         when Core::HumanMessage
           conversation << message_entry("user", [text_block(message.content)])
         when Core::AIMessage
-          blocks = [] of JSON::Any
-          unless message.content.empty?
-            blocks << text_block(message.content)
-          end
-          message.tool_calls.try &.each do |tc|
-            blocks << tool_use_block(tc)
-          end
-          # Revue : l'API Anthropic rejette un tableau de blocs vide —
-          # on émet au minimum un bloc texte (même vide).
-          blocks << text_block("") if blocks.empty?
-          conversation << message_entry("assistant", blocks)
-        when Core::ToolMessage
-          conversation << message_entry("user", [tool_result_block(message)])
+          conversation << message_entry("assistant", assistant_blocks(message))
         end
       end
+      flush_tool_results!(conversation, pending_results)
       system = system_parts.empty? ? nil : system_parts.join("\n\n")
       {system, conversation}
+    end
+
+    # Vide le tampon de tool_result dans UN message user (aucun message
+    # user parasite entre deux résultats d'outils consécutifs).
+    private def flush_tool_results!(conversation : Array(JSON::Any), pending : Array(JSON::Any)) : Nil
+      return if pending.empty?
+      conversation << message_entry("user", pending.dup)
+      pending.clear
+    end
+
+    private def assistant_blocks(message : Core::AIMessage) : Array(JSON::Any)
+      blocks = [] of JSON::Any
+      unless message.content.empty?
+        blocks << text_block(message.content)
+      end
+      message.tool_calls.try &.each do |tc|
+        blocks << tool_use_block(tc)
+      end
+      # Revue : l'API Anthropic rejette un tableau de blocs vide —
+      # on émet au minimum un bloc texte (même vide).
+      blocks << text_block("") if blocks.empty?
+      blocks
     end
 
     private def message_entry(role : String, blocks : Array(JSON::Any)) : JSON::Any
@@ -164,11 +182,18 @@ module LangChain::Providers
 
     private def tool_use_block(tool_call : Core::ToolCall) : JSON::Any
       args = tool_call.function.arguments.strip
+      input = begin
+        JSON.parse(args.empty? ? "{}" : args)
+      rescue ex : JSON::ParseException
+        # Arguments invalides émis par le modèle : objet vide plutôt
+        # qu'exception (le modèle les reformulera au tour suivant).
+        JSON.parse("{}")
+      end
       JSON::Any.new({
         "type"  => JSON::Any.new("tool_use"),
         "id"    => JSON::Any.new(tool_call.id),
         "name"  => JSON::Any.new(tool_call.function.name),
-        "input" => JSON.parse(args.empty? ? "{}" : args),
+        "input" => input,
       })
     end
 
@@ -224,14 +249,35 @@ module LangChain::Providers
       headers
     end
 
+    # Un 401 avec une clé VIDE est presque toujours ANTHROPIC_API_KEY
+    # oubliée — enrichir le message évite la confusion avec une clé révoquée.
+    private def auth_hint : String
+      if @api_key.empty?
+        " — aucune clé d'API fournie : définissez ANTHROPIC_API_KEY ou passez api_key: à l'initialisation"
+      else
+        ""
+      end
+    end
+
     # --- Parsing des réponses ---
 
+    # Défensif : un statut 2xx ne garantit pas un corps Anthropic valide
+    # (proxys, passerelles, ...) — structure inattendue normalisée en
+    # `Errors::MalformedResponseError` plutôt qu'en `KeyError` brut.
     private def parse_response(body : String) : Core::AIMessage
-      data = JSON.parse(body)
+      begin
+        data = JSON.parse(body)
+      rescue ex : JSON::ParseException
+        raise Errors::MalformedResponseError.new("Corps de réponse non JSON", body)
+      end
+      content_blocks = data["content"]?.try(&.as_a?)
+      unless content_blocks
+        raise Errors::MalformedResponseError.new("Réponse sans tableau content", body)
+      end
       text_parts = [] of String
       tool_calls = [] of Core::ToolCall
-      data["content"].as_a.each do |block|
-        case block["type"].as_s
+      content_blocks.each do |block|
+        case block["type"]?.try(&.as_s?)
         when "text"
           text_parts << block["text"].as_s
         when "tool_use"

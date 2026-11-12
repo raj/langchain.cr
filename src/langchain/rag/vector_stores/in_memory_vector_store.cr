@@ -37,16 +37,38 @@ module LangChain::RAG
     end
 
     def similarity_search(query : String, k : Int32 = 4) : Array(Tuple(Core::Document, Float64))
-      return [] of Tuple(Core::Document, Float64) if @entries.empty?
+      return [] of Tuple(Core::Document, Float64) if @entries.empty? || k <= 0
 
       query_vec = @embeddings_model.embed_query(query)
 
-      scored = @entries.map do |entry|
-        score = MathUtils.cosine_similarity(query_vec, entry.embedding)
-        {entry.document, score}
+      # k ≥ taille du store : tri complet, coût équivalent.
+      if k >= @entries.size
+        scored = @entries.map do |entry|
+          {entry.document, MathUtils.cosine_similarity(query_vec, entry.embedding)}
+        end
+        return scored.sort_by { |_, score| -score }
       end
 
-      scored.sort_by { |_, score| -score }.first(k)
+      # Sélection partielle top-k : liste triée bornée à k éléments,
+      # sans tri complet O(n log n) du magasin entier (k << n).
+      top = Array(Tuple(Core::Document, Float64)).new(k)
+      @entries.each do |entry|
+        score = MathUtils.cosine_similarity(query_vec, entry.embedding)
+        if top.size < k
+          insert_scored!(top, {entry.document, score})
+        elsif score > top.last[1]
+          top.pop
+          insert_scored!(top, {entry.document, score})
+        end
+      end
+      top
+    end
+
+    # Insertion maintenue triée par score décroissant.
+    private def insert_scored!(top : Array(Tuple(Core::Document, Float64)),
+                               candidate : Tuple(Core::Document, Float64)) : Nil
+      position = top.index { |pair| pair[1] < candidate[1] } || top.size
+      top.insert(position, candidate)
     end
 
     def size : Int32

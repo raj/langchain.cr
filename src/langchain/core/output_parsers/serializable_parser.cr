@@ -20,23 +20,10 @@ module LangChain::Core
       all_messages = ([prompt_system.as(Message)] + input.to_messages)
       ai_response = @model.invoke(ChatPromptValue.new(all_messages).as(PromptValue), config)
 
-      T.from_json(sanitize(ai_response.content))
+      T.from_json(JsonSanitizer.extract(ai_response.content))
     rescue ex : JSON::ParseException
       raise Errors::OutputParserError.new(
         "La réponse du modèle n'est pas un #{T} valide : #{ex.message}")
-    end
-
-    # Retire les clôtures Markdown (avec ou sans tag `json`) et isole le
-    # premier objet JSON complet si le modèle a encadré sa réponse de texte.
-    private def sanitize(raw : String) : String
-      cleaned = raw.strip
-      if cleaned.starts_with?("```")
-        cleaned = cleaned.sub(/^```[a-zA-Z]*\s*/, "").sub(/```\s*$/, "")
-      end
-      if (start = cleaned.index('{')) && (finish = cleaned.rindex('}')) && start < finish
-        cleaned = cleaned[start..finish]
-      end
-      cleaned
     end
   end
 end

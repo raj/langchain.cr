@@ -122,6 +122,35 @@ module LangChain::Core
     end
   end
 
+  describe ToolChoice do
+    it "expose les constructeurs ergonomiques" do
+      ToolChoice.auto.kind.should eq(ToolChoice::Kind::Auto)
+      ToolChoice.none.kind.should eq(ToolChoice::Kind::None)
+      ToolChoice.required.kind.should eq(ToolChoice::Kind::Required)
+    end
+
+    it "force un nom pour la variante Tool" do
+      choice = ToolChoice.tool("get_weather")
+      choice.tool?.should be_true
+      choice.tool_name.should eq("get_weather")
+    end
+
+    it "possède l'égalité structurelle" do
+      ToolChoice.tool("a").should eq(ToolChoice.tool("a"))
+      ToolChoice.tool("a").should_not eq(ToolChoice.tool("b"))
+      ToolChoice.auto.should_not eq(ToolChoice.required)
+    end
+
+    it "rejette Tool sans nom ou avec nom vide" do
+      expect_raises(ArgumentError, /exige un nom d'outil/) do
+        ToolChoice.new(ToolChoice::Kind::Tool)
+      end
+      expect_raises(ArgumentError, /nom d'outil non vide/) do
+        ToolChoice.new(ToolChoice::Kind::Tool, "")
+      end
+    end
+  end
+
   describe TypedTool do
     it "expose le schéma OpenAI complet" do
       tool = CalculatorTool.new
@@ -157,6 +186,19 @@ module LangChain::Core
       end
       tool.name.should eq("quick_search")
       tool.call(%({"query": "crystal-lang"})).should eq("result: crystal-lang")
+    end
+
+    it "génère le schéma des TypedLambdaTool (régression macro inherited)" do
+      # Le bloc `macro inherited` de TypedTool matérialise parameters_schema
+      # dans chaque sous-classe concrète — sans lui, le dispatch générique
+      # échoue (« no overload matches #parameters_schema »). Cette spec
+      # verrouille le comportement (cf. typed_tool.cr).
+      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche rapide") do |args|
+        args.query
+      end
+      tool.parameters_schema["properties"]["query"]["type"].as_s.should eq("string")
+      tool.to_openai_schema["function"]["parameters"]["required"]
+        .as_a.map(&.as_s).should contain("query")
     end
 
     it "supporte LambdaTool direct" do

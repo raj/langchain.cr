@@ -27,12 +27,19 @@ module LangChain::Core
 
     # Streaming via Channel Crystal (CSP) : producteur/consommateur découplés.
     #
-    # En cas d'erreur du flux, le canal est fermé prématurément (le
-    # consommateur voit simplement la fin du flux) et l'exception est
-    # journalisée — la relancer dans la fiber tuerait le process
-    # (« Unhandled exception in spawn », cf. revue du Sprint 0 sur batch).
+    # Le canal est bufferisé : un consommateur lent ne bloque pas immédiatement
+    # la fiber productrice. En cas d'erreur du flux, le canal est fermé
+    # prématurément (le consommateur voit simplement la fin du flux) et
+    # l'exception est journalisée — la relancer dans la fiber tuerait le
+    # process (« Unhandled exception in spawn », cf. revue du Sprint 0 sur batch).
+    #
+    # ATTENTION : un consommateur qui abandonne un flux NON terminé doit
+    # fermer le canal (`channel.close`) — faute de quoi la fiber productrice
+    # reste bloquée en émission une fois le buffer plein.
+    STREAM_CHANNEL_BUFFER = 32
+
     def stream_channel(messages : Array(Message)) : Channel(AIMessageChunk)
-      channel = Channel(AIMessageChunk).new
+      channel = Channel(AIMessageChunk).new(STREAM_CHANNEL_BUFFER)
       spawn do
         begin
           stream(messages) do |chunk|
