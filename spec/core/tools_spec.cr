@@ -149,6 +149,31 @@ module LangChain::Core
         ToolChoice.new(ToolChoice::Kind::Tool, "")
       end
     end
+
+    it "porte le flag disable_parallel_tool_use via les factories" do
+      choice = ToolChoice.auto(disable_parallel_tool_use: true)
+      choice.auto?.should be_true
+      choice.disable_parallel_tool_use.should be_true
+
+      ToolChoice.required(disable_parallel_tool_use: true).disable_parallel_tool_use.should be_true
+      ToolChoice.tool("echo", disable_parallel_tool_use: true).disable_parallel_tool_use.should be_true
+
+      # défaut : flag désactivé
+      ToolChoice.required.disable_parallel_tool_use.should be_false
+      ToolChoice.tool("echo").disable_parallel_tool_use.should be_false
+    end
+
+    it "distingue structuralement deux choix ne différant que par le flag" do
+      ToolChoice.auto.should_not eq(ToolChoice.auto(disable_parallel_tool_use: true))
+      ToolChoice.auto(disable_parallel_tool_use: true)
+        .should eq(ToolChoice.auto(disable_parallel_tool_use: true))
+    end
+
+    it "rejette None + disable_parallel_tool_use (contradiction)" do
+      expect_raises(ArgumentError, /contradictoire/) do
+        ToolChoice.new(ToolChoice::Kind::None, disable_parallel_tool_use: true)
+      end
+    end
   end
 
   describe TypedTool do
