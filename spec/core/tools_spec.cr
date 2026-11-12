@@ -86,6 +86,23 @@ struct WeatherReport
   getter temperature : Int32
 end
 
+# Modèle echo acceptant la contrainte de format natif (trace le format reçu).
+class NativeEchoModel < EchoModel
+  property last_format : LangChain::Core::ResponseFormat?
+
+  def with_response_format(format : LangChain::Core::ResponseFormat) : LangChain::Core::BaseChatModel
+    @last_format = format
+    self
+  end
+end
+
+# Modèle scripté acceptant la contrainte natif (trace les messages reçus).
+class NativeScriptedModel < ScriptedChatModel
+  def with_response_format(format : LangChain::Core::ResponseFormat) : LangChain::Core::BaseChatModel
+    self
+  end
+end
+
 module LangChain::Core
   describe WithJsonSchema do
     it "génère un schéma object avec propriétés typées" do
@@ -281,6 +298,43 @@ module LangChain::Core
       expect_raises(Errors::OutputParserError, /n'est pas un .* valide/) do
         structured.invoke(StringPromptValue.new("je ne parle pas JSON"))
       end
+    end
+  end
+
+  describe "StructuredOutputRunnable natif" do
+    it "délègue la contrainte à l'API et parse directement" do
+      model = NativeEchoModel.new
+      structured = StructuredOutputRunnable(SearchArgs).new(model, native: true)
+
+      result = structured.invoke(StringPromptValue.new(%({"query": "crystal"})))
+      result.query.should eq("crystal")
+
+      format = model.last_format.not_nil!
+      format.json_schema?.should be_true
+      format.schema.not_nil!["properties"]["query"]["type"].as_s.should eq("string")
+    end
+
+    it "n'injecte PAS d'instruction système (le JSON est garanti par l'API)" do
+      model = NativeScriptedModel.new([Core::AIMessage.new(%({"query": "films"}))])
+      structured = StructuredOutputRunnable(SearchArgs).new(model, native: true)
+
+      structured.invoke(StringPromptValue.new("liste les films")).query.should eq("films")
+      model.calls.first.size.should eq(1) # juste le message utilisateur
+    end
+
+    it "lève NotImplementedError si le modèle ne supporte pas response_format" do
+      structured = StructuredOutputRunnable(SearchArgs).new(EchoModel.new, native: true)
+      expect_raises(NotImplementedError, /response_format/) do
+        structured.invoke(StringPromptValue.new("{}"))
+      end
+    end
+
+    it "reste assouci : le sanitizeur rattrape les clôtures Markdown résiduelles" do
+      model = NativeEchoModel.new
+      structured = StructuredOutputRunnable(SearchArgs).new(model, native: true)
+
+      result = structured.invoke(StringPromptValue.new("```json\n{\"query\": \"ok\"}\n```"))
+      result.query.should eq("ok")
     end
   end
 end

@@ -681,6 +681,14 @@ module LangChain::Core
     # Association d'outils — `tool_choice` contrôle la politique d'appel
     # (nil = défaut API, cf. Core::ToolChoice : auto/none/required/tool).
     abstract def bind_tools(tools : Array(Tool), tool_choice : ToolChoice? = nil) : BaseChatModel
+
+    # Contrainte de format de sortie (json_object / json_schema, cf.
+    # Core::ResponseFormat) — concret : les modèles sans support lèvent
+    # NotImplementedError (aucun casse des implémenteurs custom).
+    def with_response_format(format : ResponseFormat) : BaseChatModel
+      raise NotImplementedError.new(
+        "#{self.class} ne supporte pas response_format (with_response_format)")
+    end
   end
 end
 ```
@@ -1085,7 +1093,11 @@ module LangChain::Core
   end
 end
 ```
-> **Évolution souhaitable** (Sprint 2) : lorsque le fournisseur le permet, préférer le mode natif (`response_format: {type: "json_schema"}`) et garder le prompt système comme repli — à activer via une option du constructeur.
+> **Fait** : `StructuredOutputRunnable(T).new(model, native: true)` délègue
+> la contrainte à l'API via `with_response_format(ResponseFormat.for(T))`
+> (OpenAI `json_schema`, Anthropic `output_config`) — schéma strictifié par
+> `JsonSchemaStrictifier`, prompt système conservé comme mode par défaut.
+> T doit inclure `WithJsonSchema` (garde à la compilation sur `native`).
 
 ---
 

@@ -81,6 +81,40 @@ Ce qui se passe sous le capot :
    non conforme, une `Errors::OutputParserError` est levée (à capturer ou à
    faire retenter par un appelant).
 
+### Mode natif : JSON garanti par l'API
+
+Le mode prompt fonctionne avec tous les modèles, mais repose sur la
+coopération du modèle. Le mode **natif** délègue la contrainte à l'API
+(constrained decoding : la réponse EST un JSON conforme au schéma, garanti) :
+
+```crystal
+structured = LangChain::Core::StructuredOutputRunnable(CharacterProfile).new(
+  model, native: true
+)
+```
+
+Sous le capot : `with_response_format(ResponseFormat.for(T))` envoie le
+schéma généré par `WithJsonSchema` à l'API (Structured Outputs chez OpenAI,
+`output_config` chez Anthropic) — plus de message système d'instruction, et
+le parsing ne peut plus échouer sur du JSON malformé. Le type cible doit
+inclure `WithJsonSchema` (vérifié à la compilation) et le modèle doit
+supporter `with_response_format` (sinon `NotImplementedError`).
+
+À noter : les APIs exigent des schémas stricts (`additionalProperties:
+false`, tous les champs requis) — la bibliothèque transforme le schéma
+automatiquement (`JsonSchemaStrictifier`), ce qui rend obligatoires les
+champs nilables ou dotés d'une valeur par défaut.
+
+Vous pouvez aussi contraindre le format directement sur le modèle :
+
+```crystal
+model.with_response_format(LangChain::Core::ResponseFormat.json_object)
+model.with_response_format(LangChain::Core::ResponseFormat.for(CharacterProfile))
+```
+
+(`json_object` = JSON mode OpenAI — le mot « JSON » doit alors figurer dans
+vos messages ; Anthropic ne supporte que la variante `json_schema`.)
+
 ## 4. Quand le JSON est déjà garanti : `JsonOutputParser(T)`
 
 Si vous préférez un parseur sans prompt système (le modèle est déjà contraint

@@ -126,6 +126,7 @@ Le projet suit la feuille de route détaillée dans [implementation.md](implemen
 - [x] Phase 4 : Agents Autonomes & Orchestration (`ToolCallingAgent`, boucle ReAct, Middlewares, MCP) — *123 specs*
 - [x] Phase 5 : Documentation, Exemples (8 exemples) & Benchmarks chiffrés
 - [x] `tool_choice` : politique d'appel d'outils (`auto`/`none`/`required`/outil forcé, `disable_parallel_tool_use`) sur OpenAI-compatible, Anthropic et les agents
+- [x] `response_format` : JSON mode & sorties structurées natives (OpenAI `json_object`/`json_schema`, Anthropic `output_config`) + mode natif de `StructuredOutputRunnable`
 
 ## Licence
 
