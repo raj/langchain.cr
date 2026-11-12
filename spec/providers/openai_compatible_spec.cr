@@ -143,6 +143,27 @@ module LangChain::Providers
       server.close
     end
 
+    it "émet parallel_tool_calls:false top-level avec disable_parallel_tool_use" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.required(disable_parallel_tool_use: true))
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      payload = JSON.parse(server.last_body)
+      payload["tool_choice"].as_s.should eq("required")
+      payload["parallel_tool_calls"].as_bool.should be_false # top-level, pas imbriqué
+      payload["tool_choice"].as_s?.should eq("required")     # reste une chaîne
+
+      # sans flag : clé absente
+      model.bind_tools([EchoTool.new], Core::ToolChoice.required)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["parallel_tool_calls"]?.should be_nil
+      server.close
+    end
+
     it "valide tool_choice : sans outils liés ou outil forcé inconnu" do
       server = StubLLMServer.new do |context|
         context.response.print openai_completion

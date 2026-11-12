@@ -135,6 +135,11 @@ module LangChain::Providers
         payload["tools"] = JSON::Any.new(tools.map { |t| JSON.parse(t.to_openai_schema.to_json) })
         if choice = @tool_choice
           payload["tool_choice"] = serialize_tool_choice(choice, tools)
+          # OpenAI : paramètre TOP-LEVEL (pas imbriqué dans tool_choice).
+          # Émis seulement si un choix est exprimé — cf. Core::ToolChoice.
+          if choice.disable_parallel_tool_use
+            payload["parallel_tool_calls"] = JSON::Any.new(false)
+          end
         end
       elsif @tool_choice
         raise ArgumentError.new(

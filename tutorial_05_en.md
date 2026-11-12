@@ -100,6 +100,13 @@ Without an agent, directly on the model (returns a bound copy):
 bound = model.bind_tools(tools, LangChain::Core::ToolChoice.auto)
 ```
 
+To cap each turn to a **single tool call** (useful when tools have
+non-idempotent side effects):
+
+```crystal
+LangChain::Core::ToolChoice.auto(disable_parallel_tool_use: true)
+```
+
 The per-provider mapping is handled by the library (`required` becomes
 `"required"` for OpenAI, `{"type": "any"}` for Anthropic, etc.). Forcing a
 tool that is not in the registry raises an `ArgumentError` right away — no

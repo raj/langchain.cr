@@ -131,6 +131,34 @@ module LangChain::Providers
       server.close
     end
 
+    it "intègre disable_parallel_tool_use dans l'objet tool_choice (auto et tool)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+
+      model.bind_tools([EchoTool.new], Core::ToolChoice.auto(disable_parallel_tool_use: true))
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      choice = JSON.parse(server.last_body)["tool_choice"]
+      choice["type"].as_s.should eq("auto")
+      choice["disable_parallel_tool_use"].as_bool.should be_true
+
+      # fusion avec une fonction forcée
+      model.bind_tools([EchoTool.new], Core::ToolChoice.tool("echo", disable_parallel_tool_use: true))
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      forced = JSON.parse(server.last_body)["tool_choice"]
+      forced["type"].as_s.should eq("tool")
+      forced["name"].as_s.should eq("echo")
+      forced["disable_parallel_tool_use"].as_bool.should be_true
+
+      # sans flag : champ absent
+      model.bind_tools([EchoTool.new], Core::ToolChoice.auto)
+        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tool_choice"]["disable_parallel_tool_use"]?.should be_nil
+      server.close
+    end
+
     it "omet complètement les outils pour ToolChoice.none (pas d'équivalent API)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion

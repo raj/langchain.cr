@@ -100,6 +100,13 @@ Sans agent, directement sur le modèle (retourne une copie liée) :
 bound = model.bind_tools(tools, LangChain::Core::ToolChoice.auto)
 ```
 
+Pour borner chaque tour à **un seul appel d'outil** (utile quand les outils
+ont des effets de bord non idempotents) :
+
+```crystal
+LangChain::Core::ToolChoice.auto(disable_parallel_tool_use: true)
+```
+
 Le mapping par fournisseur est géré par la bibliothèque (`required` devient
 `"required"` chez OpenAI, `{"type": "any"}` chez Anthropic, etc.). Un outil
 forcé absent du registre lève un `ArgumentError` dès l'appel — pas d'erreur

@@ -247,25 +247,33 @@ module LangChain::Providers
       payload
     end
 
-    # Format Anthropic : auto / any / tool. Valide au passage qu'un outil
-    # forcé est bien lié (l'API répondrait sinon par un 400 peu lisible).
+    # Format Anthropic : auto / any / tool, avec le champ optionnel
+    # `disable_parallel_tool_use` (au plus un appel par tour). Valide au
+    # passage qu'un outil forcé est bien lié (l'API répondrait sinon par
+    # un 400 peu lisible).
     private def anthropic_tool_choice(choice : Core::ToolChoice, tools : Array(Core::Tool)) : JSON::Any
+      hash = Hash(String, JSON::Any).new
       case choice.kind
       in .auto?
-        JSON.parse(%({"type": "auto"}))
+        hash["type"] = JSON::Any.new("auto")
       in .required?
-        JSON.parse(%({"type": "any"}))
+        hash["type"] = JSON::Any.new("any")
       in .tool?
         name = choice.tool_name.not_nil!
         unless tools.any? { |tool| tool.name == name }
           raise ArgumentError.new(
             "tool_choice force l'outil '#{name}' mais il n'est pas lié (bind_tools)")
         end
-        JSON.parse(%({"type": "tool", "name": #{name.to_json}}))
+        hash["type"] = JSON::Any.new("tool")
+        hash["name"] = JSON::Any.new(name)
       in .none?
         # Non atteint : le cas `none` est traité en amont (outils omis).
-        JSON.parse(%({"type": "auto"}))
+        hash["type"] = JSON::Any.new("auto")
       end
+      if choice.disable_parallel_tool_use
+        hash["disable_parallel_tool_use"] = JSON::Any.new(true)
+      end
+      JSON::Any.new(hash)
     end
 
     # Convertit le schéma OpenAI (`{type, function: {name, description, parameters}}`)
