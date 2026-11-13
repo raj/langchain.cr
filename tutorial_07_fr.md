@@ -79,6 +79,22 @@ resultats.each { |doc| puts doc.page_content }
 `VectorRetriever` est un `Runnable(String, Array(Document))` : il se pipe
 directement en tête de chaîne LCEL.
 
+### Filtrer par métadonnées
+
+En RAG multi-sources, restreignez la recherche AVANT la similarité — un
+filtre d'égalité (sémantique ET, valeurs `JSON::Any`) :
+
+```crystal
+retriever = store.as_retriever(k: 2, filter: {
+  "source" => JSON::Any.new("doc_b"),
+})
+```
+
+Seuls les documents dont les métadonnés contiennent **toutes** les paires
+du filtre sont candidats ; le top-k est sélectionné parmi eux, et si rien
+ne correspond, la recherche retourne `[]` **sans même vectoriser la
+requête** (aucun appel d'embedding facturé).
+
 ## 5. La chaîne RAG complète
 
 Le retriever fournit le contexte, le prompt l'injecte, la chaîne LCEL
@@ -133,7 +149,8 @@ Crystal est un langage de programmation à usage général...
   quelques dizaines de milliers de vecteurs ; index persistants (SQLite, pgvector)
   en perspective pour les gros corpus.
 - **Métadonnées** : `Document.new(content, {"source" => ...})` puis filtre
-  métier après retrieval.
+  à l'ingestion via `as_retriever(filter:)` — le pré-filtrage précède
+  l'embedding (cf. §4).
 - **`add_texts`** / `store.clear` : indexation incrémentale.
 
 **Précédent** : [Tutoriel 6](tutorial_06_fr.md) · **Suivant** : [Tutoriel 8 — MCP](tutorial_08_fr.md)

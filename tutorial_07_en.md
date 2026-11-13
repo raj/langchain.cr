@@ -79,6 +79,22 @@ results.each { |doc| puts doc.page_content }
 `VectorRetriever` is a `Runnable(String, Array(Document))`: it pipes
 directly at the head of an LCEL chain.
 
+### Filtering by metadata
+
+In multi-source RAG, restrict the search BEFORE similarity — an equality
+filter (AND semantics, `JSON::Any` values):
+
+```crystal
+retriever = store.as_retriever(k: 2, filter: {
+  "source" => JSON::Any.new("doc_b"),
+})
+```
+
+Only documents whose metadata contains **all** the filter pairs become
+candidates; top-k is selected among them, and if nothing matches, the
+search returns `[]` **without even embedding the query** (no embedding
+call billed).
+
 ## 5. The full RAG chain
 
 The retriever provides the context, the prompt injects it, and the LCEL

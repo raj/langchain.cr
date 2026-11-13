@@ -99,6 +99,9 @@ the other calls.
 - Chains can be **streamed** too: `chain.stream(input) { |token| ... }`
   delivers the model's deltas as they arrive when the chain allows it
   (see tutorial 2, §6).
+- **Trace an execution**: pass callbacks in the config —
+  `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
+  — every stage (model included) emits Start/End/Error events.
 - Try swapping two links: `model | prompt` does not compile — exactly the
   safety net you want.
 

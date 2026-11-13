@@ -383,6 +383,12 @@ En Crystal, l'opérateur pipe `|` est surchargé dans `Runnable(Input, Output)` 
 > relié par canal (`stream_chunks_channel` producteur / `consume_channel`
 > consommateur). `(prompt | model | StringOutputParser).stream` livre les
 > tokens au fil de l'eau ; toute autre composition se dégrade proprement.
+>
+> **Callbacks (ajout)** : `RunnableConfig(callbacks:)` + `RunnableEvent`
+> (Start/End/Error, tags/metadata, reprs `inspect`) — instrumentation par
+> STADES dans `Chain#invoke` : les chaînes imbriquées produisent l'arbre de
+> spans complet sans toucher aux modèles. `Tracer` prêt à l'emploi. Hors v1 :
+> événements Token, corrélation sous `batch` concurrent.
 
 #### Fichier : `src/langchain/core/runnables/config.cr`
 ```crystal
@@ -1129,6 +1135,12 @@ end
 ---
 
 ### 2.8 Pipeline RAG (Documents, Splitters, Embeddings, Stores)
+
+> **Fait (filtres)** : `MetadataFilter = Hash(String, JSON::Any)` (ET
+> d'égalité structurelle) — `similarity_search(query, k, filter:)` en
+> PRÉ-filtrage (retour `[]` sans appel d'embedding si aucun candidat),
+> top-k parmi les filtrés ; `as_retriever(k:, filter:)` propage le filtre
+> dans les chaînes LCEL.
 
 #### Fichier : `src/langchain/core/documents/document.cr`
 ```crystal

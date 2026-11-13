@@ -99,6 +99,9 @@ bloquer ni tuer les autres appels.
 - Les chaînes se **streament** aussi : `chain.stream(input) { |token| ... }`
   livre les deltas du modèle au fil de l'eau quand la chaîne s'y prête
   (cf. tutoriel 2, §6).
+- **Tracez une exécution** : passez des callbacks dans la config —
+  `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
+  — chaque stade (modèle inclus) émet des événements Start/End/Error.
 - Essayez d'inverser deux maillons : `model | prompt` ne compile pas — c'est
   exactement le garde-fou recherché.
 
