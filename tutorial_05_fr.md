@@ -191,4 +191,30 @@ executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Sois fact
 chaine = LangChain::Core::LambdaRunnable(String, String).new(&.upcase) | ...
 ```
 
+## 7. Streamer la boucle ReAct
+
+`run_stream` livre l'exécution de l'agent au fil de l'eau via des
+`AgentStreamEvent` :
+
+```crystal
+events = [] of LangChain::Agents::AgentStreamEvent
+final = agent.run_stream("Combien font 150 EUR en USD ?") do |event|
+  case event.kind
+  when .text_delta?         then print event.delta            # tokens du modèle
+  when .tool_call_requested? then puts "→ outil : #{event.tool_call.not_nil!.name}"
+  when .tool_result?        then puts "  = #{event.tool_result}"
+  when .final?              then puts "✓ #{event.final_message.not_nil!.content}"
+  end
+end
+```
+
+Déroulé des événements pour un tour à deux étapes : deltas de texte
+(« Je cherche... »), `ToolCallRequested`, `ToolResult`, deltas de la
+réponse finale, puis `Final` avec l'`AIMessage` complète (aussi valeur de
+retour). La mémoire, les middlewares et les garde-fous (itérations max)
+se comportent exactement comme avec `run` ; en cas d'erreur
+(`ToolExecutionError`, `AgentMaxIterationsError`), elle se propage et les
+événements déjà émis restent valides. `AgentExecutor#run_stream` délègue
+à l'agent.
+
 **Précédent** : [Tutoriel 4](tutorial_04_fr.md) · **Suivant** : [Tutoriel 6 — Ollama local](tutorial_06_fr.md)

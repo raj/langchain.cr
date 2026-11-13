@@ -108,6 +108,22 @@ en union `type: [T, "null"]` — le modèle peut répondre `null`, `from_json`
 l'accepte (`nil` ou défaut conservé). Seuls les champs purs restent à type
 concret obligatoire.
 
+### Réparation automatique des réponses invalides
+
+Si le parsing échoue malgré tout, l'échec n'est pas levé immédiatement :
+la réponse fautive et l'erreur de parsing sont **réinjectées au modèle**
+pour une nouvelle tentative (pattern « OutputFixingParser » de
+LangChain.py) :
+
+```crystal
+structured = LangChain::Core::StructuredOutputRunnable(CharacterProfile).new(
+  model, repair_attempts: 2   # 0 désactive (échec dès la première réponse)
+)
+```
+
+À l'épuisement du budget, une `Errors::OutputParserError` est levée,
+portant la cause du dernier échec.
+
 Vous pouvez aussi contraindre le format directement sur le modèle :
 
 ```crystal

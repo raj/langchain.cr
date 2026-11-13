@@ -1120,6 +1120,11 @@ end
 > `tools[].strict` avec la forme « à omission » produite par
 > `JsonSchemaStrictifier.omission_form` (required partiel, sans unions —
 > forme des exemples officiels du strict tool use).
+>
+> **Fait (réparation)** : `StructuredOutputRunnable(T).new(model,
+> repair_attempts: 2)` — sur échec de parsing, la réponse fautive et
+> l'erreur sont réinjectées au modèle (pattern OutputFixingParser) ;
+> à l'épuisement, `OutputParserError` portant la cause. `0` désactive.
 
 ---
 
@@ -1241,6 +1246,15 @@ end
 ---
 
 ### 2.9 Agents Autonomes & Middlewares
+
+> **Fait (streaming)** : `ToolCallingAgent#run_stream` — événements
+> `AgentStreamEvent` (`TextDelta`, `ToolCallRequested`, `ToolResult`,
+> `Final`) au fil de l'eau ; `run` et `run_stream` partagent un
+> `execute(..., streaming)` à sémantique strictement identique (re-binding
+> des outils par exécution, mémoire différée au succès, middlewares,
+> itérations max). `AgentExecutor#run_stream` délègue ; `Runnable#stream`
+> LCEL reste le repli dégradé (les événements d'agent ne sont pas des
+> `AIMessage`).
 
 #### Fichier : `src/langchain/agents/state.cr`
 ```crystal

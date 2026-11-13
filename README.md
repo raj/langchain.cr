@@ -129,6 +129,8 @@ Le projet suit la feuille de route détaillée dans [implementation.md](implemen
 - [x] `response_format` : JSON mode & sorties structurées natives (OpenAI `json_object`/`json_schema`, Anthropic `output_config`) + mode natif de `StructuredOutputRunnable`
 - [x] outils stricts : drapeau `strict?` (constrained decoding — `function.strict` OpenAI, `tools[].strict` Anthropic), schémas adaptés par fournisseur (unions null / omission)
 - [x] streaming LCEL composé : `chain.stream` — fast-path delta (`chunk_producer?`/`chunk_consumer?` par canal), repli dégradé universel, deltas `StringOutputParser`
+- [x] streaming de la boucle ReAct : `agent.run_stream` + `AgentStreamEvent` (deltas, tool calls, résultats, final)
+- [x] retry auto-réparateur : `StructuredOutputRunnable(model, repair_attempts:)` réinjecte réponse fautive + erreur de parsing au modèle
 
 ## Licence
 

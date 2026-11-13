@@ -108,6 +108,21 @@ or one with a default value (`Int32 = 5`) is emitted as a
 accepts it (`nil` or the default kept). Only plain fields stay as mandatory
 concrete types.
 
+### Automatic repair of invalid answers
+
+If parsing still fails, the failure isn't raised immediately: the faulty
+answer and the parsing error are **fed back to the model** for another
+attempt (LangChain.py's "OutputFixingParser" pattern):
+
+```crystal
+structured = LangChain::Core::StructuredOutputRunnable(CharacterProfile).new(
+  model, repair_attempts: 2   # 0 disables (fail on the first bad answer)
+)
+```
+
+When the budget is exhausted, an `Errors::OutputParserError` is raised,
+carrying the last failure's cause.
+
 You can also constrain the format directly on the model:
 
 ```crystal

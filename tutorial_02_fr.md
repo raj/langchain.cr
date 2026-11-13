@@ -106,6 +106,7 @@ Comment ça marche :
 
 - Agréger des chunks à la main : `chunk1 + chunk2` (l'opérateur `+` de
   `AIMessageChunk` concatène contenu et fragments d'outils).
-- Combiner avec le tutoriel 5 : un agent qui streame son raisonnement.
+- Combiner avec le tutoriel 5 : un agent qui streame sa boucle ReAct
+  (`agent.run_stream`, cf. tutoriel 5 §7).
 
 **Précédent** : [Tutoriel 1](tutorial_01_fr.md) · **Suivant** : [Tutoriel 3 — LCEL](tutorial_03_fr.md)

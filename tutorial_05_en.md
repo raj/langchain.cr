@@ -190,4 +190,28 @@ agent = LangChain::Agents::ToolCallingAgent.new(
 executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Be factual")
 ```
 
+## 7. Streaming the ReAct loop
+
+`run_stream` delivers the agent's execution as it happens through
+`AgentStreamEvent`s:
+
+```crystal
+final = agent.run_stream("How much is 150 EUR in USD?") do |event|
+  case event.kind
+  when .text_delta?         then print event.delta            # model tokens
+  when .tool_call_requested? then puts "→ tool: #{event.tool_call.not_nil!.name}"
+  when .tool_result?        then puts "  = #{event.tool_result}"
+  when .final?              then puts "✓ #{event.final_message.not_nil!.content}"
+  end
+end
+```
+
+Event flow for a two-step run: text deltas ("Let me look..."),
+`ToolCallRequested`, `ToolResult`, deltas of the final answer, then `Final`
+with the complete `AIMessage` (also the return value). Memory, middlewares
+and guard rails (max iterations) behave exactly like `run`; on error
+(`ToolExecutionError`, `AgentMaxIterationsError`) it propagates and events
+already emitted stay valid. `AgentExecutor#run_stream` delegates to the
+agent.
+
 **Previous**: [Tutorial 4](tutorial_04_en.md) · **Next**: [Tutorial 6 — local Ollama](tutorial_06_en.md)
