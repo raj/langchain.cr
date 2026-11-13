@@ -366,6 +366,28 @@ module LangChain::Providers
       server.close
     end
 
+    it "stream de bout en bout à travers une chaîne LCEL (fast-path delta)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "Il fait "})
+        context.response.flush
+        context.response << openai_sse_event({"content" => "beau"})
+        context.response.flush
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      prompt = Core::PromptTemplate.from_template("météo {ville}")
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      chain = prompt | model | Core::StringOutputParser.new
+
+      received = [] of String
+      chain.stream({"ville" => "Paris"}) { |chunk| received << chunk }
+
+      received.should eq(["Il fait ", "beau"]) # tokens livrés au fil de l'eau
+      received.join.should eq("Il fait beau")
+      server.close
+    end
+
     it "borne la concurrence de batch à max_concurrency (bout en bout)" do
       current = 0
       peak = 0

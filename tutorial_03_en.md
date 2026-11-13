@@ -96,6 +96,9 @@ the other calls.
 
 - Configs (`tags`, `metadata`, `max_concurrency`, `timeout`) propagate along
   the chain via `invoke`'s second argument.
+- Chains can be **streamed** too: `chain.stream(input) { |token| ... }`
+  delivers the model's deltas as they arrive when the chain allows it
+  (see tutorial 2, §6).
 - Try swapping two links: `model | prompt` does not compile — exactly the
   safety net you want.
 

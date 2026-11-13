@@ -376,6 +376,14 @@ En Crystal, l'opérateur pipe `|` est surchargé dans `Runnable(Input, Output)` 
 
 > **Règle d'or (revue)** : pour que `prompt | model | parser` compile, les **sorties de templates sont `PromptValue`** (type abstrait, cf. §2.3) et les **entrées de modèles sont `PromptValue`** (cf. §2.4). Les autres maillons (`parsers`, `retrievers`, lambdas) typent librement leurs extrémités, mais toute jonction template→modèle passe par `PromptValue`. Les générics Crystal étant invariants, une union (`Array(Message) | PromptValue`) ou un sous-type précis (`StringPromptValue`) à la place du contrat **casse la compilation du pipe** — c'est le défaut corrigé par cette version du plan.
 
+> **Streaming composé (ajout)** : `Runnable#stream(input, & : Output ->)` —
+> repli universel à émission unique ; `Chain#stream` négocie un fast-path
+> delta par prédicats à dispatch virtuel (`chunk_producer?` /
+> `chunk_consumer?` — NB : `responds_to?` ne rétrécit pas un type module)
+> relié par canal (`stream_chunks_channel` producteur / `consume_channel`
+> consommateur). `(prompt | model | StringOutputParser).stream` livre les
+> tokens au fil de l'eau ; toute autre composition se dégrade proprement.
+
 #### Fichier : `src/langchain/core/runnables/config.cr`
 ```crystal
 module LangChain::Core

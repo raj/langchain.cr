@@ -96,6 +96,9 @@ bloquer ni tuer les autres appels.
 
 - Les configs (`tags`, `metadata`, `max_concurrency`, `timeout`) se propagent
   le long de la chaîne via le second argument d'`invoke`.
+- Les chaînes se **streament** aussi : `chain.stream(input) { |token| ... }`
+  livre les deltas du modèle au fil de l'eau quand la chaîne s'y prête
+  (cf. tutoriel 2, §6).
 - Essayez d'inverser deux maillons : `model | prompt` ne compile pas — c'est
   exactement le garde-fou recherché.
 

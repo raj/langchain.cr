@@ -79,7 +79,29 @@ Channel closed.
   `text_delta` / `input_json_delta` events behind the same interface:
   **consumer code does not change by one byte** across providers.
 
-## 6. Going further
+## 6. Streaming a composed LCEL CHAIN
+
+Streaming also flows through `prompt | model | parser` chains —
+`chain.stream` delivers parsed tokens as they arrive:
+
+```crystal
+chain = prompt | model | LangChain::Core::StringOutputParser.new
+chain.stream({"ville" => "Paris"}) { |token| print token }
+```
+
+How it works:
+
+- **delta fast-path**: the model produces a fragment stream
+  (`chunk_producer?`), the parser consumes it (`chunk_consumer?`) — a
+  Crystal channel bridges the two, each model delta becomes a `String` at
+  the consumer;
+- stages without delta semantics (prompts, lambdas...) **degrade
+  gracefully** (single emission) — `chain.stream` works on ANY
+  composition, never failing;
+- JSON parsers aggregate then emit the final result ONCE (partial JSON
+  can't be parsed); `StringOutputParser` emits each piece as it arrives.
+
+## 7. Going further
 
 - Aggregate chunks manually: `chunk1 + chunk2` (the `+` operator on
   `AIMessageChunk` concatenates content and tool fragments).

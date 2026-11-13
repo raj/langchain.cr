@@ -128,6 +128,7 @@ Le projet suit la feuille de route détaillée dans [implementation.md](implemen
 - [x] `tool_choice` : politique d'appel d'outils (`auto`/`none`/`required`/outil forcé, `disable_parallel_tool_use`) sur OpenAI-compatible, Anthropic et les agents
 - [x] `response_format` : JSON mode & sorties structurées natives (OpenAI `json_object`/`json_schema`, Anthropic `output_config`) + mode natif de `StructuredOutputRunnable`
 - [x] outils stricts : drapeau `strict?` (constrained decoding — `function.strict` OpenAI, `tools[].strict` Anthropic), schémas adaptés par fournisseur (unions null / omission)
+- [x] streaming LCEL composé : `chain.stream` — fast-path delta (`chunk_producer?`/`chunk_consumer?` par canal), repli dégradé universel, deltas `StringOutputParser`
 
 ## Licence
 

@@ -79,7 +79,30 @@ Canal clos.
   `text_delta` / `input_json_delta` avec la même interface : **le code
   consommateur ne change pas d'un octet** entre fournisseurs.
 
-## 6. Pour aller plus loin
+## 6. Streamer une CHAÎNE LCEL composée
+
+Le streaming traverse aussi les chaînes `prompt | model | parser` —
+`chain.stream` livre les tokens parsés au fil de l'eau :
+
+```crystal
+chain = prompt | model | LangChain::Core::StringOutputParser.new
+chain.stream({"ville" => "Paris"}) { |token| print token }
+```
+
+Comment ça marche :
+
+- **fast-path delta** : le modèle produit un flux de fragments
+  (`chunk_producer?`), le parser le consomme (`chunk_consumer?`) — un canal
+  Crystal relie les deux, chaque delta du modèle devient une `String` chez
+  le consommateur ;
+- les étapes sans sémantique delta (prompt, lambda...) se **dégradent
+  proprement** (une émission unique) — `chain.stream` fonctionne sur TOUTE
+  composition, sans jamais échouer ;
+- les parsers JSON agrègent puis émettent le résultat final UNE fois (un
+  JSON partiel ne se parse pas) ; `StringOutputParser`, lui, émet chaque
+  morceau dès sa réception.
+
+## 7. Pour aller plus loin
 
 - Agréger des chunks à la main : `chunk1 + chunk2` (l'opérateur `+` de
   `AIMessageChunk` concatène contenu et fragments d'outils).
