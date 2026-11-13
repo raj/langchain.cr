@@ -83,6 +83,7 @@ require "./langchain/memory/window_buffer_memory"
 # Agents autonomes & exécuteurs
 require "./langchain/agents/state"
 require "./langchain/agents/middleware"
+require "./langchain/agents/stream_event"
 require "./langchain/agents/tool_calling_agent"
 require "./langchain/agents/agent_executor"
 
