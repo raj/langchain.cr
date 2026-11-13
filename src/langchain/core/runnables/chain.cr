@@ -10,8 +10,35 @@ module LangChain::Core
     end
 
     def invoke(input : Input, config : RunnableConfig? = nil) : Output
-      intermediate = @first.invoke(input, config)
-      @second.invoke(intermediate, config)
+      intermediate = run_stage(@first, input, config)
+      run_stage(@second, intermediate, config)
+    end
+
+    # Exécute un stade en émettant Start/End (ou Error puis re-raise) pour
+    # CHAQUE consommateur de callbacks de la config. Les chaînes imbriquées
+    # produisent ainsi l'arbre de spans complet : chaque stade, modèle inclus,
+    # apparaît à sa place — sans instrumenter les modèles eux-mêmes.
+    private def run_stage(runnable : Runnable(In, Out), input : In,
+                          config : RunnableConfig?) : Out forall In, Out
+      emit_event(config, RunnableEvent::Kind::Start, runnable.class.name, input_repr: input.inspect)
+      result = runnable.invoke(input, config)
+      emit_event(config, RunnableEvent::Kind::End, runnable.class.name, output_repr: result.inspect)
+      result
+    rescue ex : Exception
+      emit_event(config, RunnableEvent::Kind::Error, runnable.class.name, error: ex)
+      raise ex
+    end
+
+    private def emit_event(config : RunnableConfig?, kind : RunnableEvent::Kind,
+                           name : String, input_repr : String? = nil,
+                           output_repr : String? = nil,
+                           error : Exception? = nil) : Nil
+      return unless config
+      callbacks = config.callbacks
+      return if callbacks.empty?
+      event = RunnableEvent.new(kind, name, config.tags, config.metadata,
+        input_repr: input_repr, output_repr: output_repr, error: error)
+      callbacks.each(&.on_event(event))
     end
 
     # Streaming composé — négociation d'un FAST-PATH delta, sinon repli.
