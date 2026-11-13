@@ -36,14 +36,24 @@ module LangChain::RAG
       add_documents(docs)
     end
 
-    def similarity_search(query : String, k : Int32 = 4) : Array(Tuple(Core::Document, Float64))
+    # Le filtre `filter` s'applique en PRÉ-filtrage (avant scoring) :
+    # le top-k est sélectionné PARMI les documents filtrés. Si aucun
+    # document ne correspond, retourne `[]` sans même vectoriser la
+    # requête (aucun appel d'embedding).
+    def similarity_search(query : String, k : Int32 = 4,
+                          filter : MetadataFilter? = nil) : Array(Tuple(Core::Document, Float64))
       return [] of Tuple(Core::Document, Float64) if @entries.empty? || k <= 0
+
+      # Pré-filtrage ET : chaque paire clé→valeur doit être présente
+      # et égale dans les métadonnées (égalité structurelle JSON::Any).
+      candidates = filter ? @entries.select { |entry| matches?(entry, filter) } : @entries
+      return [] of Tuple(Core::Document, Float64) if candidates.empty?
 
       query_vec = @embeddings_model.embed_query(query)
 
-      # k ≥ taille du store : tri complet, coût équivalent.
-      if k >= @entries.size
-        scored = @entries.map do |entry|
+      # k ≥ taille des candidats : tri complet, coût équivalent.
+      if k >= candidates.size
+        scored = candidates.map do |entry|
           {entry.document, MathUtils.cosine_similarity(query_vec, entry.embedding)}
         end
         return scored.sort_by { |_, score| -score }
@@ -52,7 +62,7 @@ module LangChain::RAG
       # Sélection partielle top-k : liste triée bornée à k éléments,
       # sans tri complet O(n log n) du magasin entier (k << n).
       top = Array(Tuple(Core::Document, Float64)).new(k)
-      @entries.each do |entry|
+      candidates.each do |entry|
         score = MathUtils.cosine_similarity(query_vec, entry.embedding)
         if top.size < k
           insert_scored!(top, {entry.document, score})
@@ -69,6 +79,12 @@ module LangChain::RAG
                                candidate : Tuple(Core::Document, Float64)) : Nil
       position = top.index { |pair| pair[1] < candidate[1] } || top.size
       top.insert(position, candidate)
+    end
+
+    # Sémantique ET : toutes les paires du filtre doivent être présentes
+    # et égales dans les métadonnées du document (clé absente → exclu).
+    private def matches?(entry : Entry, filter : MetadataFilter) : Bool
+      filter.all? { |key, value| entry.document.metadata[key]? == value }
     end
 
     def size : Int32
