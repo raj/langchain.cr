@@ -29,6 +29,10 @@ module LangChain::Errors
   # L'agent a dépassé son nombre maximal d'itérations.
   class AgentMaxIterationsError < Error; end
 
+  # Échec de persistance — fichier d'historique illisible (corrompu) ou
+  # non inscriptible (cf. Memory::FileChatHistory).
+  class PersistenceError < Error; end
+
   # Réponse du fournisseur illisible : statut 2xx mais corps inattendu
   # (p.ex. un proxy qui intercepte la requête et renvoie du HTML).
   class MalformedResponseError < Error

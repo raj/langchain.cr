@@ -80,6 +80,7 @@ require "./langchain/providers/anthropic/chat_model"
 require "./langchain/memory/base_chat_history"
 require "./langchain/memory/in_memory_chat_history"
 require "./langchain/memory/window_buffer_memory"
+require "./langchain/memory/file_chat_history"
 
 # Agents autonomes & exécuteurs
 require "./langchain/agents/state"
