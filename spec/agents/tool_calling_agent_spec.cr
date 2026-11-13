@@ -27,6 +27,38 @@ struct WeatherArgs
   getter city : String
 end
 
+# Modèle scripté streemant : chaque tour = deltas de texte + (tool_calls OU réponse finale).
+# `invoke` et `stream` consomment la même séquence de steps ; `stream` yield les deltas.
+class ScriptedStreamAgentModel < LangChain::Core::BaseChatModel
+  property steps = [] of Tuple(Array(String), Array(LangChain::Core::ToolCall)?)
+  property calls = [] of Array(LangChain::Core::Message)
+  @step = 0
+
+  def invoke(input : LangChain::Core::PromptValue, config = nil) : LangChain::Core::AIMessage
+    @calls << input.to_messages
+    build_message
+  end
+
+  def stream(messages : Array(LangChain::Core::Message),
+             &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
+    deltas, tool_calls = @steps[@step]
+    deltas.each { |d| yield LangChain::Core::AIMessageChunk.new(d) unless d.empty? }
+    @step += 1
+    LangChain::Core::AIMessage.new(deltas.join, tool_calls: tool_calls)
+  end
+
+  def bind_tools(tools : Array(LangChain::Core::Tool),
+                 tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
+    self
+  end
+
+  private def build_message
+    deltas, tool_calls = @steps[@step]
+    @step += 1
+    LangChain::Core::AIMessage.new(deltas.join, tool_calls: tool_calls)
+  end
+end
+
 module LangChain::Agents
   describe ToolCallingAgent do
     it "résout un problème multi-étapes impliquant 2 outils successifs sans intervention humaine" do
@@ -194,6 +226,137 @@ module LangChain::Agents
       # Pas de question orpheline sans réponse dans l'historique.
       history.messages.should be_empty
     end
+
+    describe "#run_stream" do
+      it "streame la boucle complète : deltas, appel d'outil, résultat, final" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("search", "Recherche") { "42, la réponse" })
+
+        # Tour 1 : réflexion partielle + appel d'outil ; tour 2 : réponse finale.
+        model = ScriptedStreamAgentModel.new
+        model.steps << {["Je cherche", "..."], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Voilà", " !"], nil}
+
+        agent = ToolCallingAgent.new(model: model, tools: registry)
+        events = [] of AgentStreamEvent
+        returned = agent.run_stream("q") { |event| events << event }
+
+        events.map(&.kind).should eq([
+          AgentStreamEvent::Kind::TextDelta,
+          AgentStreamEvent::Kind::TextDelta,
+          AgentStreamEvent::Kind::ToolCallRequested,
+          AgentStreamEvent::Kind::ToolResult,
+          AgentStreamEvent::Kind::TextDelta,
+          AgentStreamEvent::Kind::TextDelta,
+          AgentStreamEvent::Kind::Final,
+        ])
+
+        # Deltas de texte dans l'ordre
+        events[0].delta.should eq("Je cherche")
+        events[1].delta.should eq("...")
+        events[4].delta.should eq("Voilà")
+        events[5].delta.should eq(" !")
+
+        # Appel d'outil demandé (avant exécution)
+        requested = events[2].tool_call.not_nil!
+        requested.name.should eq("search")
+        requested.id.should eq("call_1")
+        events[2].tool_call_requested?.should be_true
+
+        # Résultat d'outil
+        events[3].tool_result?.should be_true
+        events[3].tool_call.not_nil!.id.should eq("call_1")
+        events[3].tool_result.should eq("42, la réponse")
+
+        # Final : AIMessage complète
+        final_event = events.last
+        final_event.final?.should be_true
+        final_event.final_message.not_nil!.content.should eq("Voilà !")
+
+        # La valeur de retour de run_stream est l'AIMessage finale émise
+        returned.content.should eq(final_event.final_message.not_nil!.content)
+        returned.has_tool_calls?.should be_false
+      end
+
+      it "n'enregistre la mémoire qu'au succès (human + ai finale)" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("search", "Recherche") { "ok" })
+        history = Memory::InMemoryChatHistory.new
+
+        model = ScriptedStreamAgentModel.new
+        model.steps << {["Je cherche"], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Voilà !"], nil}
+
+        agent = ToolCallingAgent.new(model: model, tools: registry, history: history)
+        agent.run_stream("q") { |_| }
+
+        history.messages.size.should eq(2)
+        history.messages[0].content.should eq("q")
+        history.messages[1].content.should eq("Voilà !")
+      end
+
+      it "exécute les middlewares à chaque tour comme run" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("search", "Recherche") { "ok" })
+
+        model = ScriptedStreamAgentModel.new
+        model.steps << {["Je cherche"], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Voilà !"], nil}
+
+        middleware = SpyMiddleware.new
+        agent = ToolCallingAgent.new(
+          model: model,
+          tools: registry,
+          middlewares: [middleware.as(AgentMiddleware)]
+        )
+        agent.run_stream("q") { |_| }
+
+        middleware.before_count.should eq(2)
+        middleware.after_count.should eq(2)
+      end
+
+      it "propage AgentMaxIterationsError sans émettre d'événement Final" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("loop_tool", "Outil en boucle") { "ok" })
+
+        infinite = {[""], [Core::ToolCall.new(id: "call_inf", name: "loop_tool", arguments: "{}")]}
+        model = ScriptedStreamAgentModel.new
+        10.times { model.steps << infinite }
+
+        agent = ToolCallingAgent.new(model: model, tools: registry, max_iterations: 2)
+
+        events = [] of AgentStreamEvent
+        expect_raises(Errors::AgentMaxIterationsError) do
+          agent.run_stream("Boucle infinie") { |event| events << event }
+        end
+
+        events.any?(&.final?).should be_false
+        # Les événements déjà émis restent valides (appels + résultats d'outils)
+        events.map(&.kind).should eq([
+          AgentStreamEvent::Kind::ToolCallRequested,
+          AgentStreamEvent::Kind::ToolResult,
+          AgentStreamEvent::Kind::ToolCallRequested,
+          AgentStreamEvent::Kind::ToolResult,
+        ])
+      end
+
+      it "run (non stream) reste inchangé et n'émet rien" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("search", "Recherche") { "42, la réponse" })
+
+        model = ScriptedStreamAgentModel.new
+        model.steps << {["Je cherche", "..."], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Voilà", " !"], nil}
+
+        agent = ToolCallingAgent.new(model: model, tools: registry)
+        answer = agent.run("q")
+
+        answer.content.should eq("Voilà !")
+        answer.has_tool_calls?.should be_false
+        # invoke et stream consomment la même séquence : 2 tours au total
+        model.calls.size.should eq(2)
+      end
+    end
   end
 
   describe AgentExecutor do
@@ -206,6 +369,27 @@ module LangChain::Agents
       # Invocable comme un Runnable(String, AIMessage)
       result = executor.invoke("Question")
       result.content.should eq("Réponse finale de l'exécuteur")
+    end
+
+    it "run_stream délègue à ToolCallingAgent#run_stream" do
+      registry = Core::ToolRegistry.new
+
+      model = ScriptedStreamAgentModel.new
+      model.steps << {["Réponse ", "finale"], nil}
+
+      agent = ToolCallingAgent.new(model: model, tools: registry)
+      executor = AgentExecutor.new(agent, system_prompt: "Système")
+
+      events = [] of AgentStreamEvent
+      result = executor.run_stream("Question") { |event| events << event }
+
+      result.content.should eq("Réponse finale")
+      events.map(&.kind).should eq([
+        AgentStreamEvent::Kind::TextDelta,
+        AgentStreamEvent::Kind::TextDelta,
+        AgentStreamEvent::Kind::Final,
+      ])
+      events.last.final_message.not_nil!.content.should eq("Réponse finale")
     end
   end
 end

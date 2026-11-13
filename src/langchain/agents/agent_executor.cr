@@ -17,5 +17,13 @@ module LangChain::Agents
     def run(input : String, system_prompt : String? = nil) : Core::AIMessage
       @agent.run(input, system_prompt: system_prompt || @system_prompt)
     end
+
+    # Streaming de l'agent via l'exécuteur (délègue à ToolCallingAgent#run_stream).
+    # NB : `Runnable#stream` (contrat LCEL) reste le repli dégradé à émission
+    # unique — les événements d'agent ne sont pas des AIMessage.
+    def run_stream(input : String, system_prompt : String? = nil,
+                   &on_event : AgentStreamEvent ->) : Core::AIMessage
+      @agent.run_stream(input, system_prompt: system_prompt || @system_prompt) { |event| on_event.call(event) }
+    end
   end
 end
