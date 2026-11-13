@@ -445,4 +445,68 @@ module LangChain::Core
       result.query.should eq("ok")
     end
   end
+
+  describe "StructuredOutputRunnable réparation" do
+    it "répare une première réponse invalide en réinjectant l'erreur" do
+      model = ScriptedChatModel.new([
+        AIMessage.new("je ne parle pas JSON"),
+        AIMessage.new(%({"city": "Paris", "temperature": 20})),
+      ])
+      structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 2)
+
+      structured.invoke(StringPromptValue.new("x")).city.should eq("Paris")
+
+      # Le 2e appel porte la réponse fautive puis le feedback de parsing.
+      second_call = model.calls[1].map(&.content)
+      second_call.should contain("je ne parle pas JSON")
+      second_call.join(" ").should match(/n'est pas un .*WeatherReport.* valide/)
+    end
+
+    it "repair_attempts: 0 → échec immédiat" do
+      model = ScriptedChatModel.new([AIMessage.new("je ne parle pas JSON")])
+      structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 0)
+
+      expect_raises(Errors::OutputParserError, /tentative/) do
+        structured.invoke(StringPromptValue.new("x"))
+      end
+      model.calls.size.should eq(1)
+    end
+
+    it "épuise les tentatives → OutputParserError mentionnant l'épuisement" do
+      model = ScriptedChatModel.new([
+        AIMessage.new("invalide 1"),
+        AIMessage.new("invalide 2"),
+        AIMessage.new("invalide 3"),
+      ])
+      structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 2)
+
+      expect_raises(Errors::OutputParserError, /tentative/) do
+        structured.invoke(StringPromptValue.new("x"))
+      end
+      model.calls.size.should eq(3)
+    end
+
+    it "mode natif : la réparation fonctionne aussi" do
+      model = NativeScriptedModel.new([
+        AIMessage.new("pas json"),
+        AIMessage.new(%({"query": "ok"})),
+      ])
+      structured = StructuredOutputRunnable(SearchArgs).new(model, native: true, repair_attempts: 2)
+
+      structured.invoke(StringPromptValue.new("liste")).query.should eq("ok")
+      model.calls.size.should eq(2)
+    end
+
+    it "le message d'erreur final porte la cause" do
+      # city : String reçoit 42 → l'erreur de parsing mentionne le type.
+      model = ScriptedChatModel.new([AIMessage.new(%({"city": 42}))])
+      structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 0)
+
+      error = expect_raises(Errors::OutputParserError, /tentative/) do
+        structured.invoke(StringPromptValue.new("x"))
+      end
+      error.message.not_nil!.should contain("WeatherReport")
+      error.message.not_nil!.should match(/was Int/)
+    end
+  end
 end

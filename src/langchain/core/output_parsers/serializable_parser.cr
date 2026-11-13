@@ -20,30 +20,64 @@ module LangChain::Core
   #   `WithJsonSchema` (vérifié à la compilation) et le modèle doit
   #   implémenter `with_response_format` (OpenAI-compatible, Anthropic).
   #   `JsonSanitizer` reste appliqué en ceinture de sécurité.
+  #
+  # ## Réparation automatique
+  #
+  # Quand le parsing de la réponse échoue, l'échec n'est pas levé
+  # immédiatement : la réponse fautive et l'erreur de parsing sont
+  # réinjectées au modèle pour une nouvelle tentative (pattern
+  # « OutputFixingParser » de LangChain.py). Le paramètre
+  # `repair_attempts` borne le nombre de réinjections ; `0` désactive
+  # la réparation (échec dès la première réponse invalide). À
+  # l'épuisement du budget, une `Errors::OutputParserError` est levée,
+  # portant la cause du dernier échec.
   class StructuredOutputRunnable(T)
     include Runnable(PromptValue, T)
 
-    def initialize(@model : BaseChatModel, @native : Bool = false)
+    def initialize(@model : BaseChatModel, @native : Bool = false, @repair_attempts : Int32 = 2)
     end
 
     def invoke(input : PromptValue, config : RunnableConfig? = nil) : T
-      ai_response = if @native
-                      model_for_native.invoke(input, config)
-                    else
-                      invoke_with_prompt(input, config)
-                    end
-      T.from_json(JsonSanitizer.extract(ai_response.content))
-    rescue ex : JSON::ParseException
-      raise Errors::OutputParserError.new(
-        "La réponse du modèle n'est pas un #{T} valide : #{ex.message}")
+      messages = initial_messages(input)
+      model = @native ? model_for_native : @model
+      attempt = 0
+      loop do
+        response = model.invoke(ChatPromptValue.new(messages).as(PromptValue), config)
+        begin
+          return T.from_json(JsonSanitizer.extract(response.content))
+        rescue ex : JSON::ParseException
+          # Budget épuisé : on lève en portant la cause du dernier échec.
+          if attempt == @repair_attempts
+            raise Errors::OutputParserError.new(
+              "La réponse du modèle n'est pas un #{T} valide après #{attempt + 1} tentative(s) : #{ex.message}")
+          end
+          # Réinjection : la réponse fautive, puis le feedback de parsing.
+          messages << AIMessage.new(response.content).as(Message)
+          messages << HumanMessage.new(repair_message(ex)).as(Message)
+          attempt += 1
+        end
+      end
     end
 
-    private def invoke_with_prompt(input : PromptValue, config : RunnableConfig?) : AIMessage
+    # Messages initiaux : instruction système en mode prompt, entrée
+    # telle quelle en mode natif (le JSON est garanti par l'API).
+    private def initial_messages(input : PromptValue) : Array(Message)
+      return input.to_messages if @native
       prompt_system = SystemMessage.new(
         "Vous devez répondre STRICTEMENT avec un objet JSON conforme sans aucun formatage Markdown."
       )
-      all_messages = ([prompt_system.as(Message)] + input.to_messages)
-      @model.invoke(ChatPromptValue.new(all_messages).as(PromptValue), config)
+      ([prompt_system.as(Message)] + input.to_messages)
+    end
+
+    # Feedback de réparation : la cause exacte de l'échec, complétée du
+    # schéma attendu quand `T` l'expose.
+    private def repair_message(ex : JSON::ParseException) : String
+      text = "Votre réponse n'est pas un #{T} valide : #{ex.message}. " \
+             "Répondez de nouveau STRICTEMENT avec un objet JSON conforme, sans aucun formatage Markdown."
+      {% if T < ::LangChain::Core::WithJsonSchema %}
+        text += " Schéma attendu : #{T.json_schema.to_json}"
+      {% end %}
+      text
     end
 
     # Mode natif : contrainte API sur une copie du modèle. La garde
