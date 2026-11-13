@@ -97,6 +97,22 @@ agent = LangChain::Agents::ToolCallingAgent.new(
 )
 ```
 
+### Persister la conversation entre les redémarrages
+
+Remplacez la mémoire volatile par `FileChatHistory` : chaque message est
+persisté immédiatement (écriture atomique — un crash ne corrompt jamais le
+fichier précédent), et le constructeur recharge l'historique s'il existe :
+
+```crystal
+memory = LangChain::Memory::FileChatHistory.new("conversation.json")
+# variante : le fichier garde TOUT, le contexte n'expose que les 20 derniers
+memory = LangChain::Memory::FileChatHistory.new("conversation.json", window: 20)
+```
+
+Le fichier garde l'historique complet (source de vérité) ; un fichier
+corrompu lève une `Errors::PersistenceError` explicite — aucune perte
+silencieuse.
+
 ### Forcer le comportement d'appel (`tool_choice`)
 
 Par défaut le modèle décide seul d'appeler un outil. `tool_choice` contraint

@@ -97,6 +97,21 @@ agent = LangChain::Agents::ToolCallingAgent.new(
 )
 ```
 
+### Persisting the conversation across restarts
+
+Swap the volatile memory for `FileChatHistory`: every message is persisted
+immediately (atomic write — a crash never corrupts the previous file), and
+the constructor reloads the history if the file exists:
+
+```crystal
+memory = LangChain::Memory::FileChatHistory.new("conversation.json")
+# variant: the file keeps EVERYTHING, context exposes only the last 20
+memory = LangChain::Memory::FileChatHistory.new("conversation.json", window: 20)
+```
+
+The file keeps the full history (source of truth); a corrupted file raises
+an explicit `Errors::PersistenceError` — no silent loss.
+
 ### Forcing the calling behavior (`tool_choice`)
 
 By default the model alone decides whether to call a tool. `tool_choice`

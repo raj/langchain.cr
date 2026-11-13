@@ -133,6 +133,7 @@ Le projet suit la feuille de route détaillée dans [implementation.md](implemen
 - [x] retry auto-réparateur : `StructuredOutputRunnable(model, repair_attempts:)` réinjecte réponse fautive + erreur de parsing au modèle
 - [x] callbacks/tracing LCEL : `RunnableEvent` (Start/End/Error) + `CallbackHandler`/`Tracer`, arbre de spans par stade dans `Chain#invoke`
 - [x] filtres metadata RAG : `MetadataFilter` (ET d'égalité), pré-filtrage avant embedding, `as_retriever(k:, filter:)`
+- [x] persistance d'historique : `FileChatHistory` (JSON atomique, fenêtre optionnelle « fichier complet / vue fenêtrée », `PersistenceError`)
 
 ## Licence
 

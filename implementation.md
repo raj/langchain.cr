@@ -1388,6 +1388,14 @@ end
 
 ### 2.11 Mémoire de Conversation (Chat History)
 
+> **Fait (persistance)** : `Memory::FileChatHistory.new(path, window: nil)` —
+> source de vérité fichier JSON, réécriture COMPLÈTE atomique à chaque
+> mutation (temporaire même répertoire + `File.rename`), mutex multi-fibers,
+> fenêtre optionnelle (le fichier garde tout, `messages` expose les `window`
+> derniers), `Errors::PersistenceError` sur fichier corrompu/illisible.
+> Non-objectifs : SQLite/Redis (shards compagnons sur ce pattern),
+> multi-sessions, JSONL append.
+
 Module présent dans l'arborescence depuis la v1.0 du plan mais sans spécification ni livrable — la revue l'a réintégré au périmètre (Sprint 4). La persistance s'appuie sur la fabrique polymorphe `Message.parse` / `Array(Message).from_json` (§2.1).
 
 #### Fichier : `src/langchain/memory/base_chat_history.cr`

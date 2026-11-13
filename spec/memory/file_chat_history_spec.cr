@@ -1,4 +1,5 @@
 require "../spec_helper"
+require "../support/scripted_chat_model"
 
 # Chemin temporaire unique par test, supprimé dans les blocs ensure.
 def file_history_path : String
@@ -123,6 +124,33 @@ module LangChain::Memory
     it "rejette une fenêtre < 1" do
       expect_raises(ArgumentError, /window doit être au moins égal à 1/) do
         FileChatHistory.new(file_history_path, window: 0)
+      end
+    end
+
+    it "un agent persiste son contexte entre deux instances (rechargement)" do
+      path = file_history_path
+      begin
+        registry = Core::ToolRegistry.new
+
+        # Tour 1 : historique fichier vierge
+        model1 = ScriptedChatModel.new([Core::AIMessage.new("Enchanté Bob !")])
+        LangChain::Agents::ToolCallingAgent.new(
+          model: model1, tools: registry,
+          history: FileChatHistory.new(path)
+        ).run("Je m'appelle Bob")
+
+        # « Redémarrage » : nouvelle instance recharge le fichier
+        model2 = ScriptedChatModel.new([Core::AIMessage.new("Tu t'appelles Bob.")])
+        LangChain::Agents::ToolCallingAgent.new(
+          model: model2, tools: registry,
+          history: FileChatHistory.new(path)
+        ).run("Quel est mon prénom ?")
+
+        # Le tour 2 a vu le contexte du tour 1 via le disque
+        model2.calls.first.map(&.content).should contain("Je m'appelle Bob")
+        model2.calls.first.map(&.content).should contain("Enchanté Bob !")
+      ensure
+        File.delete(path) if File.exists?(path)
       end
     end
   end
