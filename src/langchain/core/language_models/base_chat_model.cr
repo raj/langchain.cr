@@ -54,6 +54,21 @@ module LangChain::Core
       channel
     end
 
+    # Pont LCEL → streaming natif (protocole producteur de `Chain#stream`) :
+    # fragmente sous entrée `PromptValue` du contrat LCEL. Les chaînes
+    # composées l'utilisent pour livrer les deltas du modèle à un
+    # consommateur (`consume_channel`) — ex. `prompt | model | parser`.
+    def stream_chunks_channel(input : PromptValue,
+                              config : RunnableConfig? = nil) : Channel(AIMessageChunk)
+      stream_channel(input.to_messages)
+    end
+
+    # Les modèles sont les producteurs de fragments du protocole delta
+    # (cf. `Runnable#chunk_producer?`).
+    def chunk_producer? : Bool
+      true
+    end
+
     # Association d'outils (retourne une copie liée aux outils).
     #
     # `tool_choice` contrôle la politique d'appel (`nil` = laisser le modèle

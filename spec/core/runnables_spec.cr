@@ -51,6 +51,9 @@ class FlakyRunnable
   end
 end
 
+# Modèle scripté streemant (spécifications du streaming LCEL composé).
+require "../support/stream_scripted_model"
+
 describe LangChain::Core::Runnable do
   it "compose `prompt | model | parser` (contrat PromptValue)" do
     prompt = LangChain::Core::PromptTemplate.from_template("Résume : {texte}")
@@ -133,5 +136,66 @@ describe LangChain::Core::Runnable do
       received << chunk.content
     end
     received.should be_empty # flux interrompu avant tout chunk : fin propre
+  end
+
+  describe "streaming LCEL composé" do
+    it "repli universel : une émission unique par étape sans sémantique delta" do
+      template = LangChain::Core::PromptTemplate.from_template("Hi {n}")
+      upcase = LangChain::Core::LambdaRunnable(LangChain::Core::PromptValue, String).new(&.to_string.upcase)
+      chain = template | upcase
+
+      received = [] of String
+      chain.stream({"n" => "raj"}) { |chunk| received << chunk }
+      received.should eq(["HI RAJ"])
+    end
+
+    it "chaîne finissant par un modèle : repli documenté (AIMessage complète)" do
+      chain = LangChain::Core::PromptTemplate.from_template("{q}") | StreamScriptedModel.new
+
+      received = [] of LangChain::Core::AIMessage
+      chain.stream({"q" => "x"}) { |ai| received << ai }
+      received.size.should eq(1)
+      received.first.content.should eq("Bonjour !")
+    end
+
+    it "fast-path delta : (model | parser) livre les tokens au fil de l'eau" do
+      chain = StreamScriptedModel.new | LangChain::Core::StringOutputParser.new
+
+      received = [] of String
+      chain.stream(LangChain::Core::StringPromptValue.new("q")) { |chunk| received << chunk }
+      received.should eq(["Bon", "jour", " !"])
+    end
+
+    it "fast-path delta : (prompt | model | parser) relaie à travers le chain amont" do
+      prompt = LangChain::Core::PromptTemplate.from_template("Résume : {texte}")
+      chain = prompt | StreamScriptedModel.new | LangChain::Core::StringOutputParser.new
+
+      received = [] of String
+      chain.stream({"texte" => "article"}) { |chunk| received << chunk }
+      received.should eq(["Bon", "jour", " !"]) # deltas préservés malgré le maillon prompt
+    end
+
+    it "chaîne non-AIMessage comme producteur : repli silencieux (une émission)" do
+      # (prompt | upcase) | un parser ne peut pas exister (types incompatibles),
+      # mais (model | upcase) | trailing... → on vérifie le repli du fast-path :
+      # upcase (lambda) ne consomme pas de canal → fallback interleave.
+      chain = StreamScriptedModel.new | LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
+
+      received = [] of String
+      chain.stream(LangChain::Core::StringPromptValue.new("q")) { |chunk| received << chunk }
+      received.should eq(["BONJOUR !"]) # lambda sans consume_channel : une émission
+    end
+
+    it "chaîne comme CONSOMMATEUR : agrège le flux puis streame sa suite" do
+      # (model | (upcase | size)) : la sous-chaîne consomme par agrégation,
+      # ses maillons internes se dégradent en émissions uniques.
+      upcase = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
+      size = LangChain::Core::LambdaRunnable(String, Int32).new(&.size)
+      chain = StreamScriptedModel.new | (upcase | size)
+
+      received = [] of Int32
+      chain.stream(LangChain::Core::StringPromptValue.new("q")) { |n| received << n }
+      received.should eq(["BONJOUR !".size])
+    end
   end
 end

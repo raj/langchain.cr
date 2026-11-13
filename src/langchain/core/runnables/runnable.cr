@@ -12,6 +12,70 @@ module LangChain::Core
 
     DEFAULT_BATCH_CONCURRENCY = 5
 
+    # Streaming LCEL : émet 0..n fragments DE TYPE Output (bloc) — les
+    # consommateurs doivent agréger eux-mêmes si nécessaire.
+    #
+    # Repli universel — une émission unique avec le résultat complet :
+    # toute étape sans sémantique delta (prompts, lambdas, structured
+    # output...) se dégrade proprement, jamais d'échec.
+    #
+    # ## Protocole delta (fragments `AIMessageChunk`)
+    # Seuls les MODÈLES produisent des deltas (≠ leur sortie `AIMessage`).
+    # La composition passe par trois méthodes à défauts cohérents —
+    # NB : `responds_to?` ne rétrécit pas un type module, d'où des
+    # prédicats à dispatch virtuel :
+    # - `chunk_producer?` — l'étape peut produire un flux de fragments
+    #   (modèles ; chaînes se terminant par un producteur, par récursion) ;
+    # - `chunk_consumer?` — l'étape peut consommer un flux de fragments
+    #   (parsers ; toute chaîne, par agrégation) ;
+    # - `stream_chunks_channel` / `consume_channel` — le flux lui-même.
+    # N'appeler ces deux dernières QUE si le prédicat correspondant est
+    # vrai (les corps à garde macro ne se matérialisent que pour les
+    # instantiations productrices).
+    def stream(input : Input, config : RunnableConfig? = nil, & : Output ->) : Nil
+      yield invoke(input, config)
+    end
+
+    # L'étape produit-elle un flux de fragments `AIMessageChunk` ?
+    def chunk_producer? : Bool
+      false
+    end
+
+    # L'étape peut-elle consommer un flux de fragments `AIMessageChunk` ?
+    def chunk_consumer? : Bool
+      false
+    end
+
+    # Protocole producteur — appelé seulement si `chunk_producer?`.
+    # Défaut : canal à une émission unique (vue `AIMessageChunk` du
+    # résultat complet). La garde macro ne matérialise ce corps QUE pour
+    # une sortie `AIMessage` — condition nécessaire pour fragmenter.
+    def stream_chunks_channel(input : Input,
+                              config : RunnableConfig? = nil) : Channel(AIMessageChunk)
+      {% if Output == AIMessage %}
+        channel = Channel(AIMessageChunk).new(1)
+        spawn do
+          result = invoke(input, config)
+          channel.send(AIMessageChunk.new(result.content))
+        ensure
+          channel.close
+        end
+        channel
+      {% else %}
+        raise NotImplementedError.new(
+          "cette étape ne produit pas d'AIMessage — pas de fragments à relayer")
+      {% end %}
+    end
+
+    # Protocole consommateur — appelé seulement si `chunk_consumer?`.
+    # Défaut : incohérence de protocole (les consommateurs réels
+    # — parsers, chaînes — surchargent cette méthode).
+    def consume_channel(channel : Channel(AIMessageChunk),
+                        config : RunnableConfig? = nil, & : Output ->) : Nil
+      raise NotImplementedError.new(
+        "#{self.class} ne consomme pas de flux de fragments (chunk_consumer? == false)")
+    end
+
     # Exécution parallèle via les Fibers Crystal, à concurrence BORNÉE.
     #
     # Politique d'erreurs : toutes les entrées sont exécutées ; si au moins une

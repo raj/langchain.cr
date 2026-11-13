@@ -1,5 +1,6 @@
 require "../spec_helper"
 require "../support/echo_model"
+require "../support/stream_scripted_model"
 
 struct WeatherReport
   include JSON::Serializable
@@ -52,5 +53,41 @@ describe LangChain::Core::JsonOutputParser do
     prompt = LangChain::Core::PromptTemplate.from_template("{json}")
     chain = prompt | EchoModel.new | LangChain::Core::JsonOutputParser(WeatherReport).new
     chain.invoke({"json" => %({"city": "Nantes", "temperature": 18})}).city.should eq("Nantes")
+  end
+
+  describe "protocole delta (consume_channel)" do
+    it "StringOutputParser émet chaque delta immédiatement" do
+      channel = Channel(LangChain::Core::AIMessageChunk).new
+      spawn do
+        {"Il fait ", "beau", " !"}.each { |d| channel.send(LangChain::Core::AIMessageChunk.new(d)) }
+        channel.close
+      end
+
+      received = [] of String
+      LangChain::Core::StringOutputParser.new.consume_channel(channel) { |delta| received << delta }
+      received.should eq(["Il fait ", "beau", " !"])
+    end
+
+    it "JsonOutputParser agrège puis émet UNE fois (JSON partiel imparsable)" do
+      model = StreamScriptedModel.new
+      model.deltas = [%q({"city": "Par), %q(is", "temperature": 20})]
+      chain = model | LangChain::Core::JsonOutputParser(WeatherReport).new
+
+      received = [] of WeatherReport
+      chain.stream(LangChain::Core::StringPromptValue.new("x")) { |report| received << report }
+      received.size.should eq(1)
+      received.first.city.should eq("Paris")
+      received.first.temperature.should eq(20)
+    end
+
+    it "normalise un agrégat invalide en OutputParserError" do
+      model = StreamScriptedModel.new
+      model.deltas = ["pas du tout", " du JSON"]
+      chain = model | LangChain::Core::JsonOutputParser(WeatherReport).new
+
+      expect_raises(LangChain::Errors::OutputParserError, /non conforme/) do
+        chain.stream(LangChain::Core::StringPromptValue.new("x")) { |report| }
+      end
+    end
   end
 end

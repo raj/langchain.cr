@@ -4,5 +4,16 @@ module LangChain::Core
     def parse(text : String) : String
       text
     end
+
+    # Delta : chaque fragment du flux est émis immédiatement — dans une
+    # chaîne `prompt | model | parser`, le consommateur reçoit les tokens
+    # du modèle au fil de l'eau (vrais deltas, pas une émission unique).
+    def consume_channel(channel : Channel(AIMessageChunk),
+                        config : RunnableConfig? = nil, & : String ->) : Nil
+      while (chunk = channel.receive?)
+        content = chunk.content
+        yield content unless content.empty?
+      end
+    end
   end
 end
