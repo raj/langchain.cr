@@ -124,7 +124,8 @@ bloquer ni tuer les autres appels. `max_concurrency` doit valoir au moins 1
   streaming des modèles et aux agents (`AgentExecutor`).
 - Les chaînes se **streament** aussi : `chain.stream(input) { |token| ... }`
   livre les deltas du modèle au fil de l'eau quand la chaîne s'y prête
-  (cf. tutoriel 2, §6).
+  (cf. tutoriel 2, §6). Le bloc est capturé : `break` y est interdit
+  (utilisez `next`, ou levez une exception pour interrompre).
 - **Tracez une exécution** : passez des callbacks dans la config —
   `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
   — chaque stade (modèle inclus) émet des événements Start/End/Error. Sans

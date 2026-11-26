@@ -8,11 +8,11 @@ module LangChain::Core
     # Delta : chaque fragment du flux est émis immédiatement — dans une
     # chaîne `prompt | model | parser`, le consommateur reçoit les tokens
     # du modèle au fil de l'eau (vrais deltas, pas une émission unique).
-    def consume_channel(channel : Channel(AIMessageChunk),
-                        config : RunnableConfig? = nil, & : String ->) : Nil
+    def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
+                     sink : Proc(String, Nil)) : Nil
       while (chunk = channel.receive?)
         content = chunk.content
-        yield content unless content.empty?
+        sink.call(content) unless content.empty?
       end
     end
   end

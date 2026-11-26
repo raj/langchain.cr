@@ -25,10 +25,10 @@ module LangChain::Core
     # parsing sont normalisées par `parse` (`OutputParserError`) ; un flux
     # interrompu (canal fermé prématurément) livre un agrégat partiel —
     # les deltas déjà émis chez le consommateur restent valides.
-    def consume_channel(channel : Channel(AIMessageChunk),
-                        config : RunnableConfig? = nil, & : T ->) : Nil
+    def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
+                     sink : Proc(T, Nil)) : Nil
       aggregated = drain(channel)
-      yield parse(aggregated.content)
+      sink.call(parse(aggregated.content))
     end
 
     # Agrège un canal de fragments en un AIMessageChunk fusionné

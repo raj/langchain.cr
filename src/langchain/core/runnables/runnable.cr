@@ -32,8 +32,29 @@ module LangChain::Core
     # N'appeler ces deux dernières QUE si le prédicat correspondant est
     # vrai (les corps à garde macro ne se matérialisent que pour les
     # instantiations productrices).
-    def stream(input : Input, config : RunnableConfig? = nil, & : Output ->) : Nil
-      yield invoke(input, config)
+    #
+    # ## Puits explicites (`stream_into` / `consume_into`)
+    # `stream` et `consume_channel` sont l'API publique, définies UNE fois
+    # ici : elles capturent le bloc et délèguent aux points d'extension
+    # `stream_into` / `consume_into`, qui reçoivent le bloc comme `Proc`
+    # ORDINAIRE (« puits »). Les implémentations surchargent ces derniers.
+    #
+    # Pourquoi : une `Chain` peut contenir une chaîne de même signature.
+    # Avec des blocs à `yield` — toujours inlinés — une chaîne homogène
+    # (`lambda(String, String) | lambda(String, String)`) ne compilait pas
+    # (« recursive block expansion »). Un `Proc` passé en argument n'est
+    # pas inliné : la récursion se résout comme un appel ordinaire.
+    #
+    # Conséquence : le bloc de `stream` LCEL est capturé — `break` y est
+    # interdit (utilisez `next`, ou une exception pour interrompre).
+    # `BaseChatModel#stream(messages)` (hors LCEL) garde le `yield`.
+    def stream(input : Input, config : RunnableConfig? = nil, &block : Output ->) : Nil
+      stream_into(input, config, block)
+    end
+
+    # Point d'extension de `stream` — défaut : UNE émission (`invoke`).
+    def stream_into(input : Input, config : RunnableConfig?, sink : Proc(Output, Nil)) : Nil
+      sink.call(invoke(input, config))
     end
 
     # L'étape produit-elle un flux de fragments `AIMessageChunk` ?
@@ -75,10 +96,15 @@ module LangChain::Core
     end
 
     # Protocole consommateur — appelé seulement si `chunk_consumer?`.
-    # Défaut : incohérence de protocole (les consommateurs réels
-    # — parsers, chaînes — surchargent cette méthode).
     def consume_channel(channel : Channel(AIMessageChunk),
-                        config : RunnableConfig? = nil, & : Output ->) : Nil
+                        config : RunnableConfig? = nil, &block : Output ->) : Nil
+      consume_into(channel, config, block)
+    end
+
+    # Point d'extension de `consume_channel`. Défaut : incohérence de
+    # protocole (les consommateurs réels — parsers, chaînes — surchargent).
+    def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
+                     sink : Proc(Output, Nil)) : Nil
       raise NotImplementedError.new(
         "#{self.class} ne consomme pas de flux de fragments (chunk_consumer? == false)")
     end

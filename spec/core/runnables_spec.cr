@@ -286,6 +286,36 @@ describe LangChain::Core::Runnable do
       chunks.reduce { |a, b| a + b }.to_message.tool_calls.not_nil!.size.should eq(1)
     end
 
+    it "chaîne HOMOGÈNE (String → String) : se streame (plus de récursion d'inlining)" do
+      # Revue : `lambda(String, String) | lambda(String, String)` — `stream`
+      # ne compilait pas (« recursive block expansion »).
+      up = LangChain::Core::LambdaRunnable(String, String).new(&.upcase)
+      bang = LangChain::Core::LambdaRunnable(String, String).new { |text| text + "!" }
+
+      received = [] of String
+      (up | bang).stream("a") { |chunk| received << chunk }
+      ((up | bang) | bang).stream("b") { |chunk| received << chunk }
+      (up | (bang | bang)).stream("c") { |chunk| received << chunk }
+      received.should eq(["A!", "B!!", "C!!"])
+      ((up | bang) | (bang | up)).invoke("d").should eq("D!!")
+    end
+
+    it "dispatch correct entre maillons de même signature (parser puis lambda)" do
+      # Bug compilateur contourné (cf. Chain) : après `model | parser`, une
+      # `model | lambda(AIMessage, String)` dispatchait la lambda comme le
+      # parser — invoke rendait "Bonjour !" au lieu de "BONJOUR !".
+      parsed = StreamScriptedModel.new | LangChain::Core::StringOutputParser.new
+      shouted = StreamScriptedModel.new | LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
+      prompt = LangChain::Core::StringPromptValue.new("q")
+
+      parsed.invoke(prompt).should eq("Bonjour !")
+      shouted.invoke(prompt).should eq("BONJOUR !")
+      received = [] of String
+      shouted.stream(prompt) { |chunk| received << chunk }
+      parsed.stream(prompt) { |chunk| received << chunk }
+      received.should eq(["BONJOUR !", "Bon", "jour", " !"])
+    end
+
     describe "propagation des erreurs du flux" do
       # Revue : l'échec du producteur était avalé dans la fiber — le
       # consommateur voyait une fin de flux normale (0 chunk, aucune exception).

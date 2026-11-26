@@ -376,13 +376,29 @@ En Crystal, l'opérateur pipe `|` est surchargé dans `Runnable(Input, Output)` 
 
 > **Règle d'or (revue)** : pour que `prompt | model | parser` compile, les **sorties de templates sont `PromptValue`** (type abstrait, cf. §2.3) et les **entrées de modèles sont `PromptValue`** (cf. §2.4). Les autres maillons (`parsers`, `retrievers`, lambdas) typent librement leurs extrémités, mais toute jonction template→modèle passe par `PromptValue`. Les générics Crystal étant invariants, une union (`Array(Message) | PromptValue`) ou un sous-type précis (`StringPromptValue`) à la place du contrat **casse la compilation du pipe** — c'est le défaut corrigé par cette version du plan.
 
-> **Streaming composé (ajout)** : `Runnable#stream(input, & : Output ->)` —
-> repli universel à émission unique ; `Chain#stream` négocie un fast-path
-> delta par prédicats à dispatch virtuel (`chunk_producer?` /
-> `chunk_consumer?` — NB : `responds_to?` ne rétrécit pas un type module)
-> relié par canal (`stream_chunks_channel` producteur / `consume_channel`
-> consommateur). `(prompt | model | StringOutputParser).stream` livre les
-> tokens au fil de l'eau ; toute autre composition se dégrade proprement.
+> **Streaming composé (ajout)** : `Runnable#stream(input, &block : Output ->)` —
+> API publique à bloc CAPTURÉ, déléguée au point d'extension
+> `stream_into(input, config, sink : Proc(Output, Nil))` (repli universel
+> à émission unique) ; `Chain#stream_into` négocie un fast-path delta par
+> prédicats (`chunk_producer?` / `chunk_consumer?` — NB : `responds_to?` ne
+> rétrécit pas un type module) relié par canal (`stream_chunks_channel`
+> producteur / `consume_channel` → `consume_into` consommateur).
+> `(prompt | model | StringOutputParser).stream` livre les tokens au fil de
+> l'eau ; toute autre composition se dégrade proprement. Les puits `Proc`
+> (et non des blocs à `yield`, toujours inlinés) permettent de streamer une
+> chaîne homogène (`lambda(String, String) | lambda(String, String)`) ;
+> contrepartie : `break` est interdit dans le bloc de `stream` LCEL.
+>
+> **Contournement compilateur (Crystal 1.18)** : `Chain` ne dispatche
+> jamais via des ivars typées par le module (`@first : Runnable(I, M)`).
+> Le type virtuel d'une telle ivar est figé sur les implémentations
+> connues au premier typage : si une hiérarchie de classes (parsers,
+> modèles) inclut `Runnable(I, O)`, une classe générique instanciée ensuite
+> (`LambdaRunnable(I, O)`, `Chain`) est dispatchée comme un membre de la
+> hiérarchie — `model | parser` puis `model | lambda(AIMessage, String)` :
+> le second `invoke` rendait le résultat du parser (ou segfault).
+> `initialize`, instancié avec les types CONCRETS des maillons, capture
+> leurs opérations dans des `Proc` typés.
 >
 > **Callbacks (ajout)** : `RunnableConfig(callbacks:)` + `RunnableEvent`
 > (Start/End/Error, tags/metadata, reprs `inspect`) — instrumentation par
@@ -476,15 +492,18 @@ module LangChain::Core
   class Chain(Input, Middle, Output)
     include Runnable(Input, Output)
 
-    getter first : Runnable(Input, Middle)
-    getter second : Runnable(Middle, Output)
+    # Implémentation actuelle : maillons capturés en `Proc` typés dans
+    # `initialize` (contournement compilateur, cf. ci-dessus) — esquisse :
+    @first_invoke : Proc(Input, RunnableConfig?, Middle)
+    @second_invoke : Proc(Middle, RunnableConfig?, Output)
 
-    def initialize(@first : Runnable(Input, Middle), @second : Runnable(Middle, Output))
+    def initialize(first : Runnable(Input, Middle), second : Runnable(Middle, Output))
+      @first_invoke = Proc(Input, RunnableConfig?, Middle).new { |i, c| first.invoke(i, c).as(Middle) }
+      @second_invoke = Proc(Middle, RunnableConfig?, Output).new { |i, c| second.invoke(i, c).as(Output) }
     end
 
     def invoke(input : Input, config : RunnableConfig? = nil) : Output
-      intermediate = @first.invoke(input, config)
-      @second.invoke(intermediate, config)
+      @second_invoke.call(@first_invoke.call(input, config), config)
     end
   end
 end
@@ -1674,6 +1693,8 @@ end
 | MCP | Fiber de lecture unique (resynchronisation après timeout), requêtes serveur répondues (`ping`), pagination `nextCursor`, `close` sans verrou + `wait`. |
 | Mémoire | `FileChatHistory#from_json`/`add_messages` en une écriture atomique ; `messages` copie lue sous verrou. |
 | LCEL | Traçage sans coût hors callbacks (`inspect` paresseux) ; `batch` rejette `max_concurrency < 1`. |
+| LCEL — streaming | Puits `Proc` (`stream_into` / `consume_into`) au lieu de blocs à `yield` : chaînes homogènes streamables ; `break` interdit dans `stream` LCEL. Le message agrégé d'une chaîne consommatrice garde `tool_calls` et `usage`. |
+| LCEL — `Chain` | Maillons capturés en `Proc` typés à la construction (bug de dispatch virtuel de Crystal 1.18 sur ivars typées par module). |
 
 ---
 
