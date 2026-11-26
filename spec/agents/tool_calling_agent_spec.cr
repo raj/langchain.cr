@@ -87,6 +87,16 @@ class RecordingStreamModel < LangChain::Core::BaseChatModel
   end
 end
 
+# Historique qui trace les ajouts groupés (un tableau de contenus par appel).
+class BatchRecordingHistory < LangChain::Memory::InMemoryChatHistory
+  getter batches = [] of Array(String)
+
+  def add_messages(msgs : Array(LangChain::Core::Message)) : Nil
+    @batches << msgs.map(&.content)
+    super
+  end
+end
+
 module LangChain::Agents
   describe ToolCallingAgent do
     it "résout un problème multi-étapes impliquant 2 outils successifs sans intervention humaine" do
@@ -168,6 +178,17 @@ module LangChain::Agents
       expect_raises(Errors::AgentMaxIterationsError, /Nombre d'itérations maximum atteint \(3\)/) do
         agent.run("Boucle infinie")
       end
+    end
+
+    it "persiste la paire question/réponse en UN appel (jamais de question orpheline)" do
+      # Revue : deux add_message = deux réécritures FileChatHistory — un
+      # échec entre les deux laissait la question sans sa réponse.
+      history = BatchRecordingHistory.new
+      model = ScriptedChatModel.new([Core::AIMessage.new("Bonjour !")])
+      ToolCallingAgent.new(model: model, tools: Core::ToolRegistry.new, history: history).run("Salut")
+
+      history.batches.should eq([["Salut", "Bonjour !"]])
+      history.messages.map(&.content).should eq(["Salut", "Bonjour !"])
     end
 
     it "restitue le contexte d'un tour précédent lorsqu'une mémoire est configurée" do

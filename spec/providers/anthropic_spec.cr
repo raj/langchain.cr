@@ -205,18 +205,35 @@ module LangChain::Providers
       server.close
     end
 
-    it "omet complètement les outils pour ToolChoice.none (pas d'équivalent API)" do
+    it "ToolChoice.none : garde les outils et envoie {type: none}" do
+      # Revue : omettre `tools` faisait rejeter (400) toute conversation
+      # contenant déjà des blocs tool_use / tool_result.
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
-      model.bind_tools([EchoTool.new], Core::ToolChoice.none)
-        .invoke([Core::HumanMessage.new("x")] of Core::Message)
+      history = [
+        Core::HumanMessage.new("x"),
+        Core::AIMessage.new("", [Core::ToolCall.new("toolu_1", "echo", %({"text":"a"}))]),
+        Core::ToolMessage.new("a", tool_call_id: "toolu_1"),
+      ] of Core::Message
+      model.bind_tools([EchoTool.new], Core::ToolChoice.none).invoke(history)
 
       payload = JSON.parse(server.last_body)
-      payload["tools"]?.should be_nil
-      payload["tool_choice"]?.should be_nil
+      payload["tools"].as_a.size.should eq(1)
+      payload["tool_choice"].should eq(JSON.parse(%({"type": "none"})))
+      server.close
+    end
+
+    it "n'émet pas de tools vide (agent sans outils)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.bind_tools([] of Core::Tool).invoke([Core::HumanMessage.new("x")] of Core::Message)
+      JSON.parse(server.last_body)["tools"]?.should be_nil
       server.close
     end
 

@@ -44,17 +44,27 @@ module LangChain::Providers
     # potentiellement corrompue — est fermée et remplacée.
     #
     # NB : bloc transmis par `yield` (non capturé) pour autoriser le `yield`
-    # des méthodes appelantes à travers la chaîne de forwarding.
+    # des méthodes appelantes à travers la chaîne de forwarding. La
+    # restitution est dans un `ensure` : un `break` / `return` dans le bloc
+    # de l'appelant (ex. abandon d'un `stream`) court-circuite le flot
+    # normal ET le `rescue` — sans `ensure`, le client serait perdu et le
+    # pool s'épuiserait jusqu'au blocage. Toute sortie anormale (exception
+    # ou abandon, réponse potentiellement non consommée) remplace la
+    # connexion.
     def with_client(& : HTTP::Client -> T) forall T
       client = checkout
+      completed = false
       begin
         result = yield client
-        @idle.send(client) # rend la connexion au pool
+        completed = true
         result
-      rescue ex
-        client.close
-        @idle.send(build_client)
-        raise ex
+      ensure
+        if completed
+          @idle.send(client) # rend la connexion au pool
+        else
+          client.close rescue nil
+          @idle.send(build_client)
+        end
       end
     end
 
@@ -95,7 +105,7 @@ module LangChain::Providers
         sleep backoff_delay(response, attempt)
       end
     rescue ex : IO::TimeoutError
-      raise Errors::TimeoutError.new("Délai dépassé (#{timeout.try(&.total_seconds)}s) sur POST #{path}")
+      raise Errors::TimeoutError.new("Délai dépassé (#{(timeout || @timeout).total_seconds}s) sur POST #{path}")
     end
 
     # POST JSON streamant (SSE). Le bloc reçoit la réponse dont le
@@ -139,7 +149,7 @@ module LangChain::Providers
         sleep delay
       end
     rescue ex : IO::TimeoutError
-      raise Errors::TimeoutError.new("Délai dépassé (#{timeout.try(&.total_seconds)}s) sur POST #{path} (stream)")
+      raise Errors::TimeoutError.new("Délai dépassé (#{(timeout || @timeout).total_seconds}s) sur POST #{path} (stream)")
     end
 
     # Ferme toutes les connexions inactives du pool (au mieux — best effort).

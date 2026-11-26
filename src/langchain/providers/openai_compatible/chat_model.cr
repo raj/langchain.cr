@@ -174,7 +174,9 @@ module LangChain::Providers
       if stop = @stop
         payload["stop"] = JSON::Any.new(stop.map { |s| JSON::Any.new(s) })
       end
-      if tools = @bound_tools
+      # Liste vide (agent sans outils, serveur MCP vide) : `"tools": []` est
+      # rejeté par l'API — rien n'est émis, l'appel devient un chat simple.
+      if (tools = @bound_tools) && !tools.empty?
         payload["tools"] = JSON::Any.new(tools.map { |t| JSON.parse(t.to_openai_schema.to_json) })
         if choice = @tool_choice
           payload["tool_choice"] = serialize_tool_choice(choice, tools)
@@ -184,7 +186,7 @@ module LangChain::Providers
             payload["parallel_tool_calls"] = JSON::Any.new(false)
           end
         end
-      elsif @tool_choice
+      elsif (choice = @tool_choice) && !choice.none?
         raise ArgumentError.new(
           "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
       end

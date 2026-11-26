@@ -19,6 +19,11 @@ module LangChain::Memory
   # - `window : Int32?` — le fichier garde TOUT, `messages` n'expose que
   #   les `window` derniers (persister large, consommer étroit) ;
   # - `clear` vide les messages ET réécrit `[]` dans le fichier ;
+  # - TRANSACTIONNEL : une mutation dont l'écriture échoue
+  #   (`PersistenceError`) n'est pas appliquée en mémoire non plus — la
+  #   mémoire reflète toujours le fichier ;
+  # - `to_json` exporte l'historique COMPLET (pas la vue fenêtrée) :
+  #   `from_json(to_json)` est sans perte ;
   # - écriture atomique (temporaire + `File.rename`, atomique sur POSIX
   #   même système de fichiers) : un crash en pleine écriture ne corrompt
   #   jamais le fichier précédent ;
@@ -64,18 +69,18 @@ module LangChain::Memory
     end
 
     def add_message(message : Core::Message) : Nil
-      @mutex.synchronize do
-        @messages << message
-        persist
-      end
+      commit { |current| current + [message] }
     end
 
     # Ajout groupé : UNE seule réécriture du fichier (et non une par message).
     def add_messages(msgs : Array(Core::Message)) : Nil
-      @mutex.synchronize do
-        @messages.concat(msgs)
-        persist
-      end
+      commit { |current| current + msgs }
+    end
+
+    # Export de l'historique COMPLET (le contrat de base sérialise
+    # `messages`, ici fenêtré) : `from_json(to_json)` ne perd rien.
+    def to_json : String
+      @mutex.synchronize { @messages.to_json }
     end
 
     # Remplace la conversation en UNE écriture atomique : un échec (JSON
@@ -84,23 +89,22 @@ module LangChain::Memory
     # crash) du contrat de base.
     def from_json(json : String) : self
       parsed = Array(Core::Message).from_json(json)
-      @mutex.synchronize do
-        previous = @messages
-        @messages = parsed
-        begin
-          persist
-        rescue ex
-          @messages = previous
-          raise ex
-        end
-      end
+      commit { parsed }
       self
     end
 
     def clear : Nil
+      commit { [] of Core::Message }
+    end
+
+    # Mutation transactionnelle : le nouvel état est calculé sur une COPIE,
+    # écrit, puis seulement adopté — un échec d'écriture laisse mémoire et
+    # fichier dans l'état précédent.
+    private def commit(& : Array(Core::Message) -> Array(Core::Message)) : Nil
       @mutex.synchronize do
-        @messages.clear
-        persist
+        updated = yield @messages
+        persist(updated)
+        @messages = updated
       end
     end
 
@@ -132,10 +136,10 @@ module LangChain::Memory
     # `File.rename`. À l'échelle d'une conversation, le coût est
     # négligeable — c'est aussi ce qui garde le format unique compatible
     # avec `to_json`/`from_json` du contrat de base.
-    private def persist : Nil
+    private def persist(messages : Array(Core::Message)) : Nil
       tmp = "#{@path}.tmp#{Process.pid}.#{TMP_COUNTER.add(1)}"
       begin
-        File.write(tmp, @messages.to_json)
+        File.write(tmp, messages.to_json)
         File.rename(tmp, @path)
       rescue ex : IO::Error
         File.delete(tmp) rescue nil

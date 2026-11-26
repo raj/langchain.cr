@@ -102,10 +102,11 @@ module LangChain::Core
 
     # Protocole consommateur — agrège le flux puis streame la suite de la
     # chaîne (dégradation propre des maillons aval sans sémantique delta).
+    # Le message reconstitué porte contenu, `tool_calls` ET `usage` : la
+    # suite de la chaîne voit la même chose qu'avec `invoke`.
     def consume_channel(channel : Channel(AIMessageChunk),
                         config : RunnableConfig? = nil, & : Output ->) : Nil
-      full = drain(channel)
-      message = AIMessage.new(full.content)
+      message = drain(channel).to_message
       @first.stream(message, config) do |middle|
         @second.stream(middle, config) { |chunk| yield chunk }
       end

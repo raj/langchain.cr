@@ -38,6 +38,10 @@ module LangChain::Core
     # `receive?` RELANCE l'exception d'origine en fin de flux (un échec
     # n'est jamais confondu avec une fin normale).
     #
+    # Si le fournisseur rapporte la consommation, un fragment TERMINAL vide
+    # portant `usage` est émis avant la fermeture (cf. `AIMessageChunk#usage`)
+    # — le flux reste équivalent à l'`AIMessage` retourné par `stream`.
+    #
     # ATTENTION : un consommateur qui abandonne un flux NON terminé doit
     # fermer le canal (`channel.close`) — faute de quoi la fiber productrice
     # reste bloquée en émission une fois le buffer plein.
@@ -48,8 +52,11 @@ module LangChain::Core
       channel = ChunkChannel.new(STREAM_CHANNEL_BUFFER)
       spawn do
         begin
-          stream(messages, config) do |chunk|
+          final = stream(messages, config) do |chunk|
             channel.send(chunk)
+          end
+          if usage = final.usage
+            channel.send(AIMessageChunk.new("", usage: usage))
           end
           channel.close
         rescue Channel::ClosedError

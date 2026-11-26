@@ -142,6 +142,11 @@ module LangChain::Core
       schema["description"] = JSON::Any.new(description) if description
       if @strict && !required && (type = schema["type"]?)
         schema["type"] = JSON::Any.new([type, JSON::Any.new("null")])
+        # `enum` est appliqué EN PLUS de `type` : sans `null` dans la liste,
+        # la valeur nulle resterait interdite.
+        if values = schema["enum"]?.try(&.as_a?)
+          schema["enum"] = JSON::Any.new(values + [JSON::Any.new(nil)])
+        end
       end
       @properties[name] = JSON::Any.new(schema)
       @required << JSON::Any.new(name) if required || @strict

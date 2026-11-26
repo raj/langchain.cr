@@ -128,8 +128,9 @@ module LangChain::Agents
         # Si l'IA n'appelle pas d'outils, la réponse finale est prête
         unless ai_message.has_tool_calls?
           if history = @history
-            history.add_message(human)
-            history.add_message(ai_message)
+            # UN appel : `FileChatHistory` écrit la paire en une réécriture
+            # atomique — jamais une question persistée sans sa réponse.
+            history.add_messages([human, ai_message] of Core::Message)
           end
           on_event.call(AgentStreamEvent.final(ai_message))
           return ai_message

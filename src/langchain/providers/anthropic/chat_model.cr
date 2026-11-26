@@ -291,14 +291,15 @@ module LangChain::Providers
       if stop_sequences = @stop_sequences
         payload["stop_sequences"] = JSON::Any.new(stop_sequences.map { |s| JSON::Any.new(s) })
       end
-      if tools = @bound_tools
-        choice = @tool_choice
-        # `ToolChoice.none` : pas d'équivalent Anthropic — outils omis.
-        unless choice.try(&.none?)
-          payload["tools"] = JSON::Any.new(tools.map { |t| anthropic_tool_schema(t) })
-          payload["tool_choice"] = anthropic_tool_choice(choice, tools) if choice
+      if (tools = @bound_tools) && !tools.empty?
+        # `tools` est TOUJOURS émis, y compris pour `ToolChoice.none`
+        # (`{"type":"none"}`) : l'API exige leur définition dès que la
+        # conversation contient des blocs `tool_use` / `tool_result`.
+        payload["tools"] = JSON::Any.new(tools.map { |t| anthropic_tool_schema(t) })
+        if choice = @tool_choice
+          payload["tool_choice"] = anthropic_tool_choice(choice, tools)
         end
-      elsif @tool_choice
+      elsif (choice = @tool_choice) && !choice.none?
         raise ArgumentError.new(
           "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
       end
@@ -344,8 +345,7 @@ module LangChain::Providers
         hash["type"] = JSON::Any.new("tool")
         hash["name"] = JSON::Any.new(name)
       in .none?
-        # Non atteint : le cas `none` est traité en amont (outils omis).
-        hash["type"] = JSON::Any.new("auto")
+        hash["type"] = JSON::Any.new("none")
       end
       if choice.disable_parallel_tool_use
         hash["disable_parallel_tool_use"] = JSON::Any.new(true)

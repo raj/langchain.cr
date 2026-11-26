@@ -4,7 +4,7 @@ module LangChain::Core
   # | Variante    | OpenAI                          | Anthropic               |
   # |-------------|---------------------------------|-------------------------|
   # | `Auto`      | `"auto"` (défaut des APIs)      | `{"type":"auto"}`       |
-  # | `None`      | `"none"`                        | outils omis du payload  |
+  # | `None`      | `"none"`                        | `{"type":"none"}`       |
   # | `Required`  | `"required"`                    | `{"type":"any"}`        |
   # | `Tool(name)`| fonction précise forcée         | `{"type":"tool","name"}`|
   #

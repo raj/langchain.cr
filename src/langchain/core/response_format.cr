@@ -75,7 +75,15 @@ module LangChain::Core
         {{ raise "#{T} doit inclure LangChain::Core::WithJsonSchema pour ResponseFormat.for(#{T}) — self.json_schema manquant" }}
       {% end %}
       json_schema({{ T }}.json_schema(strict: strict),
-        name: name || {{ T.stringify.underscore }}, strict: strict)
+        name: name || sanitize_schema_name({{ T.stringify.underscore }}), strict: strict)
+    end
+
+    # Nom de schéma conforme aux APIs (OpenAI : `^[a-zA-Z0-9_-]{1,64}$`) :
+    # `my_app::weather(int32)` → `my_app_weather_int32`.
+    def self.sanitize_schema_name(type_name : String) : String
+      cleaned = type_name.gsub(/[^a-zA-Z0-9_-]+/, "_").strip('_')
+      cleaned = "response" if cleaned.empty?
+      cleaned[0, 64]
     end
 
     def text? : Bool
@@ -156,6 +164,11 @@ module LangChain::Core
         if (type = hash["type"]?) && (union = type.as_a?)
           base = union.reject { |member| member.as_s? == "null" }
           hash["type"] = base.first if base.size == 1
+          # Enum optionnel : le `null` ajouté par le mode strict disparaît
+          # avec l'union (l'optionnalité passe par l'omission de la clé).
+          if values = hash["enum"]?.try(&.as_a?)
+            hash["enum"] = JSON::Any.new(values.reject { |value| value.raw.nil? })
+          end
         end
         if items = hash["items"]?
           hash["items"] = omitted(items)

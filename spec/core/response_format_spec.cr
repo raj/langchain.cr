@@ -1,5 +1,14 @@
 require "../spec_helper"
 
+module SpecNamespace
+  struct NestedReport
+    include JSON::Serializable
+    include LangChain::Core::WithJsonSchema
+
+    getter title : String
+  end
+end
+
 # Type d'essai adossé à WithJsonSchema (schéma imbriqué + nilable + défaut).
 struct ForecastArgs
   include JSON::Serializable
@@ -65,6 +74,14 @@ module LangChain::Core
       format.schema.not_nil!["properties"]["city"]["type"].as_s.should eq("string")
       # strict par défaut
       format.strict.should be_true
+    end
+
+    it "ResponseFormat.for : nom de schéma conforme pour un type namespacé" do
+      # Revue : `my_app::weather` est refusé (OpenAI : ^[a-zA-Z0-9_-]{1,64}$).
+      ResponseFormat.for(SpecNamespace::NestedReport).schema_name.should eq("spec_namespace_nested_report")
+      ResponseFormat.sanitize_schema_name("my_app::box(int32, string)").should eq("my_app_box_int32_string")
+      ResponseFormat.sanitize_schema_name("a" * 80).size.should eq(64)
+      ResponseFormat.sanitize_schema_name("::").should eq("response")
     end
 
     it "ResponseFormat.for génère en mode strict : nilables en union null" do

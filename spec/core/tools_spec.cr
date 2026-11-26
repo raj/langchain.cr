@@ -95,6 +95,13 @@ enum Priority
   HighUrgent
 end
 
+struct OptionalPriorityArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  getter priority : Priority?
+end
+
 struct TaggedArgs
   include JSON::Serializable
   include LangChain::Core::WithJsonSchema
@@ -205,6 +212,19 @@ module LangChain::Core
       priority = TaggedArgs.json_schema["properties"]["priority"]
       priority["type"].as_s.should eq("string")
       priority["enum"].as_a.map(&.as_s).should eq(["low", "high_urgent"])
+    end
+
+    it "strict : un enum optionnel admet null dans enum (pas seulement dans type)" do
+      # Revue : `type: ["string","null"]` mais `enum` sans null → null interdit.
+      priority = OptionalPriorityArgs.json_schema(strict: true)["properties"]["priority"]
+      priority["type"].as_a.map(&.as_s).should eq(["string", "null"])
+      priority["enum"].as_a.map(&.raw).should eq(["low", "high_urgent", nil])
+      # non strict : inchangé
+      OptionalPriorityArgs.json_schema["properties"]["priority"]["enum"].as_a.size.should eq(2)
+      # forme à omission (Anthropic) : null retiré avec l'union
+      omitted = LangChain::Core::JsonSchemaStrictifier.omission_form(OptionalPriorityArgs.json_schema(strict: true))
+      omitted["properties"]["priority"]["enum"].as_a.map(&.raw).should eq(["low", "high_urgent"])
+      OptionalPriorityArgs.from_json(%({"priority": null})).priority.should be_nil
     end
 
     it "round-trip : un JSON conforme au schéma se désérialise" do

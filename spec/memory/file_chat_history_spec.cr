@@ -1,3 +1,4 @@
+require "file_utils"
 require "../spec_helper"
 require "../support/scripted_chat_model"
 
@@ -158,6 +159,44 @@ module LangChain::Memory
         history = FileChatHistory.new(path)
         history.add_messages([Core::HumanMessage.new("a"), Core::AIMessage.new("b")] of Core::Message)
         FileChatHistory.new(path).messages.map(&.content).should eq(["a", "b"])
+      ensure
+        File.delete(path) if File.exists?(path)
+      end
+    end
+
+    it "une écriture ratée n'est pas appliquée en mémoire (mémoire = fichier)" do
+      # Revue : le message restait en mémoire malgré la PersistenceError —
+      # une écriture ultérieure réussie l'aurait persisté quand même.
+      dir = File.join(Dir.tempdir, "langchain-fch-dir-#{Random.rand(UInt64::MAX)}")
+      Dir.mkdir(dir)
+      begin
+        history = FileChatHistory.new(File.join(dir, "chat.json"))
+        history.add_user_message("a")
+        FileUtils.rm_rf(dir) # toute écriture échoue désormais
+
+        expect_raises(Errors::PersistenceError) { history.add_user_message("b") }
+        expect_raises(Errors::PersistenceError) do
+          history.add_messages([Core::HumanMessage.new("c")] of Core::Message)
+        end
+        expect_raises(Errors::PersistenceError) { history.clear }
+        history.messages.map(&.content).should eq(["a"])
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "to_json exporte l'historique COMPLET malgré la fenêtre (round-trip sans perte)" do
+      # Revue : to_json sérialisait la vue fenêtrée — from_json(to_json)
+      # effaçait définitivement le reste du fichier.
+      path = file_history_path
+      begin
+        history = FileChatHistory.new(path, window: 2)
+        5.times { |i| history.add_user_message("m#{i}") }
+        history.messages.size.should eq(2)
+
+        Array(Core::Message).from_json(history.to_json).size.should eq(5)
+        history.from_json(history.to_json)
+        FileChatHistory.new(path).messages.size.should eq(5)
       ensure
         File.delete(path) if File.exists?(path)
       end

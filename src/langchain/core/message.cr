@@ -80,18 +80,26 @@ module LangChain::Core
 
   # Fragment de réponse en streaming. Se consomme au fil de l'eau ou s'agrège
   # via `+` (concaténation du contenu et des fragments d'appels d'outils).
+  #
+  # `usage` n'est porté que par le fragment TERMINAL (contenu vide) émis par
+  # `BaseChatModel#stream_channel` quand le fournisseur rapporte la
+  # consommation : un consommateur du flux la récupère ainsi sans perdre
+  # l'information de l'`AIMessage` final.
   struct AIMessageChunk
     getter delta_content : String
     getter tool_call_chunks : Array(ToolCallChunk)?
+    getter usage : TokenUsage?
 
     def content : String
       @delta_content
     end
 
-    def initialize(@delta_content : String, @tool_call_chunks : Array(ToolCallChunk)? = nil)
+    def initialize(@delta_content : String, @tool_call_chunks : Array(ToolCallChunk)? = nil,
+                   @usage : TokenUsage? = nil)
     end
 
     # Fusion de deux chunks (agrégation standard côté consommateur de streaming).
+    # Les usages se cumulent (un seul fragment en porte normalement).
     def +(other : AIMessageChunk) : AIMessageChunk
       merged_tools = if a = @tool_call_chunks
                        if b = other.tool_call_chunks
@@ -102,7 +110,50 @@ module LangChain::Core
                      else
                        other.tool_call_chunks
                      end
-      AIMessageChunk.new(@delta_content + other.delta_content, merged_tools)
+      merged_usage = if (u = @usage) && (v = other.usage)
+                       u + v
+                     else
+                       @usage || other.usage
+                     end
+      AIMessageChunk.new(@delta_content + other.delta_content, merged_tools, merged_usage)
+    end
+
+    # Message complet équivalent à l'agrégat : contenu, appels d'outils
+    # reconstitués à partir des fragments (fusion PAR INDEX : `id`/`name`
+    # du premier fragment qui les porte, arguments concaténés — `"{}"` si
+    # aucun) et `usage`. C'est ce que retournerait `invoke` : un maillon aval
+    # d'une chaîne streamée voit les mêmes `tool_calls`.
+    def to_message : AIMessage
+      AIMessage.new(@delta_content, merged_tool_calls, @usage)
+    end
+
+    private def merged_tool_calls : Array(ToolCall)?
+      chunks = @tool_call_chunks
+      return nil if chunks.nil? || chunks.empty?
+      ids = Hash(Int32, String).new
+      names = Hash(Int32, String).new
+      args = Hash(Int32, String::Builder).new
+      chunks.each do |chunk|
+        if id = chunk.id
+          ids[chunk.index] ||= id
+        end
+        if name = chunk.name
+          names[chunk.index] ||= name
+        end
+        builder = (args[chunk.index] ||= String::Builder.new)
+        if delta = chunk.arguments_delta
+          builder << delta
+        end
+      end
+      # Un appel sans id ni nom est inexploitable (flux tronqué) : ignoré.
+      calls = args.keys.sort!.compact_map do |index|
+        id = ids[index]?
+        name = names[index]?
+        next unless id && name
+        arguments = args[index].to_s
+        ToolCall.new(id, name, arguments.empty? ? "{}" : arguments)
+      end
+      calls.empty? ? nil : calls
     end
   end
 

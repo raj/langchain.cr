@@ -1,6 +1,31 @@
 require "../spec_helper"
 require "../support/echo_model"
 
+# Modèle streamant un appel d'outil fragmenté + usage sur le message final.
+class ToolStreamModel < LangChain::Core::BaseChatModel
+  FINAL = LangChain::Core::AIMessage.new(
+    "",
+    [LangChain::Core::ToolCall.new("call_1", "meteo", %({"ville":"Paris"}))],
+    LangChain::Core::TokenUsage.new(3, 4, 7))
+
+  def invoke(input : LangChain::Core::PromptValue,
+             config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
+    FINAL
+  end
+
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
+             &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
+    yield LangChain::Core::AIMessageChunk.new("", [LangChain::Core::ToolCallChunk.new(0, "call_1", "meteo", %({"ville"))])
+    yield LangChain::Core::AIMessageChunk.new("", [LangChain::Core::ToolCallChunk.new(0, nil, nil, %(:"Paris"}))])
+    FINAL
+  end
+
+  def bind_tools(tools : Array(LangChain::Core::Tool),
+                 tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
+    self
+  end
+end
+
 # Runnable qui trace la config reçue.
 class ConfigSpy
   include LangChain::Core::Runnable(Int32, String)
@@ -230,6 +255,35 @@ describe LangChain::Core::Runnable do
       received = [] of Int32
       chain.stream(LangChain::Core::StringPromptValue.new("q")) { |n| received << n }
       received.should eq(["BONJOUR !".size])
+    end
+
+    it "chaîne CONSOMMATRICE : le message agrégé garde tool_calls et usage (comme invoke)" do
+      # Revue : consume_channel reconstruisait AIMessage.new(content) —
+      # tool_calls et usage perdus en stream, présents en invoke.
+      describe_msg = ->(m : LangChain::Core::AIMessage) {
+        calls = m.tool_calls.try(&.map { |tc| "#{tc.id}:#{tc.function.name}#{tc.function.arguments}" })
+        "#{calls.try(&.join(","))}|#{m.usage.try(&.total_tokens)}"
+      }
+      summary = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new { |m| describe_msg.call(m) }
+      wrap = LangChain::Core::LambdaRunnable(String, Array(String)).new { |text| [text] }
+      chain = ToolStreamModel.new | (summary | wrap)
+
+      streamed = [] of Array(String)
+      chain.stream(LangChain::Core::StringPromptValue.new("q")) { |s| streamed << s }
+      expected = [%(call_1:meteo{"ville":"Paris"}|7)]
+      streamed.should eq([expected])
+      chain.invoke(LangChain::Core::StringPromptValue.new("q")).should eq(expected)
+    end
+
+    it "stream_channel émet un fragment terminal portant usage" do
+      channel = ToolStreamModel.new.stream_channel([LangChain::Core::HumanMessage.new("q")] of LangChain::Core::Message)
+      chunks = [] of LangChain::Core::AIMessageChunk
+      while chunk = channel.receive?
+        chunks << chunk
+      end
+      chunks.last.usage.try(&.total_tokens).should eq(7)
+      chunks.last.content.should eq("")
+      chunks.reduce { |a, b| a + b }.to_message.tool_calls.not_nil!.size.should eq(1)
     end
 
     describe "propagation des erreurs du flux" do

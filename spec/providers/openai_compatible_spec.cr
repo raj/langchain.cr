@@ -566,6 +566,66 @@ module LangChain::Providers
       server.close
     end
 
+    it "n'émet pas tools vide (agent sans outils) : chat simple" do
+      # Revue : `"tools": []` est rejeté par l'API (400).
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      model.bind_tools([] of Core::Tool).invoke([Core::HumanMessage.new("x")] of Core::Message)
+      payload = JSON.parse(server.last_body)
+      payload["tools"]?.should be_nil
+      payload["tool_choice"]?.should be_nil
+      server.close
+    end
+
+    it "un break dans le bloc de stream rend la connexion au pool (pas d'épuisement)" do
+      # Revue : `break` court-circuitait la restitution du client — après
+      # pool_size (8) abandons, toute requête bloquait indéfiniment.
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "a"})
+        context.response << openai_sse_event({"content" => "b"})
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      done = Channel(Int32).new
+      spawn do
+        completed = 0
+        10.times do
+          model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| break }
+          completed += 1
+        end
+        # le pool reste pleinement utilisable après les abandons
+        model.invoke([Core::HumanMessage.new("x")] of Core::Message) rescue nil
+        done.send(completed)
+      end
+
+      select
+      when completed = done.receive
+        completed.should eq(10)
+      when timeout(5.seconds)
+        fail "pool épuisé : stream bloqué après des break successifs"
+      end
+      server.close
+    end
+
+    it "message de timeout : durée par défaut du pool quand la requête n'en fixe pas" do
+      # Revue : « Délai dépassé (s) » — la durée nil était interpolée.
+      server = StubLLMServer.new do |context|
+        sleep 200.milliseconds
+        context.response.print openai_completion
+      end.start
+
+      pool = ClientPool.new(URI.parse(server.base_url), timeout: 30.milliseconds)
+      expect_raises(Errors::TimeoutError, /Délai dépassé \(0\.03s\)/) do
+        pool.post_json("/chat/completions", "{}", HTTP::Headers.new)
+      end
+      server.close
+    end
+
     it "applique le timeout de RunnableConfig (TimeoutError)" do
       server = StubLLMServer.new do |context|
         sleep 200.milliseconds
