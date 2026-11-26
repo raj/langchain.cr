@@ -5,9 +5,11 @@ require "../support/scripted_chat_model"
 class SpyMiddleware < LangChain::Agents::AgentMiddleware
   getter before_count = 0
   getter after_count = 0
+  getter seen_tags = [] of Array(String)
 
   def before_step(state : LangChain::Agents::AgentState) : Nil
     @before_count += 1
+    state.config.try { |c| @seen_tags << c.tags }
   end
 
   def after_step(state : LangChain::Agents::AgentState, step_message : LangChain::Core::Message) : Nil
@@ -39,7 +41,7 @@ class ScriptedStreamAgentModel < LangChain::Core::BaseChatModel
     build_message
   end
 
-  def stream(messages : Array(LangChain::Core::Message),
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
              &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
     deltas, tool_calls = @steps[@step]
     deltas.each { |d| yield LangChain::Core::AIMessageChunk.new(d) unless d.empty? }
@@ -63,6 +65,26 @@ end
 # le tableau d'état de l'agent — on lit la conversation finale).
 def tool_messages(model : ScriptedChatModel) : Array(LangChain::Core::ToolMessage)
   model.calls.last.compact_map(&.as?(LangChain::Core::ToolMessage))
+end
+
+# Modèle streamant qui trace la config reçue par `stream`.
+class RecordingStreamModel < LangChain::Core::BaseChatModel
+  property received_config : LangChain::Core::RunnableConfig? = nil
+
+  def invoke(input : LangChain::Core::PromptValue, config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
+    LangChain::Core::AIMessage.new("ok")
+  end
+
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
+             &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
+    @received_config = config
+    LangChain::Core::AIMessage.new("ok")
+  end
+
+  def bind_tools(tools : Array(LangChain::Core::Tool),
+                 tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
+    self
+  end
 end
 
 module LangChain::Agents
@@ -507,6 +529,31 @@ module LangChain::Agents
 
         model.call_tool_choices.should eq([choice, choice])
       end
+    end
+  end
+
+  describe "propagation de RunnableConfig" do
+    it "AgentExecutor#invoke transmet la config au modèle et aux middlewares" do
+      # Revue : la config LCEL (timeout, tags...) était ignorée par l'exécuteur.
+      registry = Core::ToolRegistry.new
+      registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+      call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
+      model = ScriptedChatModel.new([call, Core::AIMessage.new("fin")])
+      spy = SpyMiddleware.new
+      agent = ToolCallingAgent.new(model: model, tools: registry, middlewares: [spy.as(AgentMiddleware)])
+
+      config = Core::RunnableConfig.new(tags: ["prod"], timeout: 5.seconds)
+      AgentExecutor.new(agent).invoke("q", config).content.should eq("fin")
+
+      model.call_configs.should eq([config, config])
+      spy.seen_tags.should eq([["prod"], ["prod"]])
+    end
+
+    it "run_stream transmet la config au streaming du modèle" do
+      model = RecordingStreamModel.new
+      config = Core::RunnableConfig.new(timeout: 3.seconds)
+      ToolCallingAgent.new(model: model, tools: Core::ToolRegistry.new).run_stream("q", config: config) { |_| }
+      model.received_config.should eq(config)
     end
   end
 

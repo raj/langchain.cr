@@ -2,6 +2,8 @@ module LangChain::RAG
   # Découpeur récursif basé sur les caractères.
   # Explore la liste de séparateurs ordonnés (`["\n\n", "\n", " ", ""]`) pour maintenir
   # la cohérence sémantique des paragraphes et des phrases autant que possible.
+  # Conserve les séparateurs par défaut (`keep_separator: true`, comme
+  # LangChain.py).
   class RecursiveCharacterTextSplitter < TextSplitter
     getter separators : Array(String)
 
@@ -10,8 +12,10 @@ module LangChain::RAG
       chunk_overlap : Int32 = 200,
       @separators : Array(String) = ["\n\n", "\n", " ", ""],
       strip_whitespace : Bool = true,
+      keep_separator : Bool = true,
     )
-      super(chunk_size: chunk_size, chunk_overlap: chunk_overlap, strip_whitespace: strip_whitespace)
+      super(chunk_size: chunk_size, chunk_overlap: chunk_overlap,
+        strip_whitespace: strip_whitespace, keep_separator: keep_separator)
     end
 
     def split_text(text : String) : Array(String)
@@ -32,11 +36,8 @@ module LangChain::RAG
         end
       end
 
-      splits = if separator.empty?
-                 text.chars.map(&.to_s)
-               else
-                 text.split(separator)
-               end
+      splits = split_on(text, separator)
+      joiner = merge_separator(separator)
 
       good_splits = [] of String
       splits.each do |s|
@@ -44,7 +45,7 @@ module LangChain::RAG
           good_splits << s
         else
           if !good_splits.empty?
-            merged = merge_splits(good_splits, separator)
+            merged = merge_splits(good_splits, joiner)
             final_chunks.concat(merged)
             good_splits.clear
           end
@@ -58,7 +59,7 @@ module LangChain::RAG
       end
 
       if !good_splits.empty?
-        merged = merge_splits(good_splits, separator)
+        merged = merge_splits(good_splits, joiner)
         final_chunks.concat(merged)
       end
 

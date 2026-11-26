@@ -5,7 +5,8 @@ module LangChain::Core
   # - `timeout` : délai max de lecture/écriture socket PAR REQUÊTE, transmis
   #   aux providers via `invoke(input, config)` et appliqué par `ClientPool`
   #   (un dépassement lève `Errors::TimeoutError`).
-  # - `tags` / `metadata` : consommés par les middlewares d'agent (traçage).
+  # - `tags` / `metadata` : joints aux événements de callbacks, et exposés
+  #   aux middlewares d'agent via `AgentState#config` (traçage).
   # - `callbacks` : gestionnaires de callbacks du cycle de vie, consommés
   #   par les chaînes composées (`Chain#invoke`).
   struct RunnableConfig

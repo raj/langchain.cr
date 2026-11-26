@@ -64,13 +64,20 @@ module LangChain::Core
       ArgsT.json_schema(strict: @strict)
     end
 
+    # Seule la DÉSÉRIALISATION est requalifiée en « arguments invalides » :
+    # une erreur JSON levée par `execute` lui-même (p.ex. parsing d'une
+    # réponse d'API dans l'outil) n'est pas imputée au modèle — elle est
+    # normalisée par `ToolRegistry#execute` comme tout échec d'outil.
     def call(args_json : String) : String
-      execute(ArgsT.from_json(args_json))
-    rescue ex : JSON::ParseException | JSON::SerializableError
-      # Revue : les champs manquants/mal typés lèvent JSON::SerializableError
-      # (pas seulement ParseException) — les deux doivent être normalisées.
-      raise Errors::ToolExecutionError.new(
-        "Arguments invalides pour l'outil '#{name}' : #{ex.message}")
+      args = begin
+        ArgsT.from_json(args_json)
+      rescue ex : JSON::ParseException
+        # NB : JSON::SerializableError (champ manquant/mal typé) hérite de
+        # JSON::ParseException — les deux cas sont couverts.
+        raise Errors::ToolExecutionError.new(
+          "Arguments invalides pour l'outil '#{name}' : #{ex.message}")
+      end
+      execute(args)
     end
   end
 end

@@ -41,8 +41,14 @@ Le découpeur récursif essaie les séparateurs dans l'ordre
 lignes, puis entre mots — et ne casse un mot qu'en dernier recours. Les
 métadonnées sont conservées par morceau via `split_documents`.
 
-Variantes : `CharacterTextSplitter` (un séparateur unique, défaut `"\n\n"`) et
-`MarkdownTextSplitter` (préserve titres et blocs de code).
+Les séparateurs sont **conservés** en tête du morceau qui les suit
+(`keep_separator: true` par défaut, comme LangChain.py) : un chunk qui
+commence à un titre Markdown garde son `# `. Un document identifié
+(`Document#id`) donne des chunks d'id uniques `"<id>:<rang>"`.
+
+Variantes : `CharacterTextSplitter` (un séparateur unique, défaut `"\n\n"`,
+séparateur supprimé par défaut) et `MarkdownTextSplitter` (préserve titres
+et blocs de code).
 
 ## 3. Indexation
 

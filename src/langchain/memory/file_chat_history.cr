@@ -51,11 +51,15 @@ module LangChain::Memory
     end
 
     # Vue fenêtrée si `window` est configuré — le fichier, lui, garde tout.
+    # Retourne une COPIE lue sous verrou : l'appelant ne peut ni muter
+    # l'état interne (non persisté) ni observer une mutation concurrente.
     def messages : Array(Core::Message)
-      if window = @window
-        @messages.last(window)
-      else
-        @messages
+      @mutex.synchronize do
+        if window = @window
+          @messages.last(window)
+        else
+          @messages.dup
+        end
       end
     end
 
@@ -64,6 +68,33 @@ module LangChain::Memory
         @messages << message
         persist
       end
+    end
+
+    # Ajout groupé : UNE seule réécriture du fichier (et non une par message).
+    def add_messages(msgs : Array(Core::Message)) : Nil
+      @mutex.synchronize do
+        @messages.concat(msgs)
+        persist
+      end
+    end
+
+    # Remplace la conversation en UNE écriture atomique : un échec (JSON
+    # invalide, disque plein) laisse l'historique précédent intact, au lieu
+    # du `clear` + N `add_message` (N réécritures, état partiel en cas de
+    # crash) du contrat de base.
+    def from_json(json : String) : self
+      parsed = Array(Core::Message).from_json(json)
+      @mutex.synchronize do
+        previous = @messages
+        @messages = parsed
+        begin
+          persist
+        rescue ex
+          @messages = previous
+          raise ex
+        end
+      end
+      self
     end
 
     def clear : Nil

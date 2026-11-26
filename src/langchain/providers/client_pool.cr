@@ -8,13 +8,19 @@ module LangChain::Providers
   #   `with_client` (un `HTTP::Client` n'est pas sûr en usage concurrent).
   # - Connexion remplacée si une requête échoue (état douteux).
   # - Retries sur 429/500/502/503/504 : backoff exponentiel + jitter,
-  #   respect de l'en-tête `Retry-After`. Après épuisement, levée d'une
-  #   erreur typée (`Errors::RateLimitError`, `Errors::APIError`, ...).
+  #   respect de l'en-tête `Retry-After` (plafonné à `MAX_RETRY_DELAY`).
+  #   `max_retries` compte les NOUVELLES tentatives : `max_retries: 3`
+  #   = 4 requêtes au plus. Après épuisement, levée d'une erreur typée
+  #   (`Errors::RateLimitError`, `Errors::APIError`, ...).
   class ClientPool
     RETRYABLE_STATUSES   = {429, 500, 502, 503, 504}
     DEFAULT_MAX_RETRIES  =       3
     DEFAULT_BASE_DELAY   = 0.5_f64
     RETRY_JITTER_SECONDS =    0.25
+    # Plafond d'attente entre deux tentatives : un `Retry-After` de
+    # plusieurs minutes bloquerait l'appelant sans signal — au-delà, mieux
+    # vaut échouer vite (l'erreur typée porte le statut).
+    MAX_RETRY_DELAY = 30.seconds
 
     getter base_url : URI
 
@@ -24,6 +30,7 @@ module LangChain::Providers
       @timeout : Time::Span = 120.seconds,
       @max_retries : Int32 = DEFAULT_MAX_RETRIES,
       @connect_timeout : Time::Span = 15.seconds,
+      @max_retry_delay : Time::Span = MAX_RETRY_DELAY,
     )
       # Création paresseuse : les clients ne sont instanciés qu'à la demande
       # (un usage séquentiel n'ouvre qu'UNE connexion, contrairement à un
@@ -82,7 +89,7 @@ module LangChain::Providers
         return response if response.status.success?
 
         attempt += 1
-        if !retryable?(response) || attempt >= max_retries
+        if !retryable?(response) || attempt > max_retries
           raise_errors!(response, error_body(response))
         end
         sleep backoff_delay(response, attempt)
@@ -113,7 +120,7 @@ module LangChain::Providers
               elsif retryable?(response)
                 attempt += 1
                 body_text = error_body(response)
-                if attempt >= max_retries
+                if attempt > max_retries
                   raise_errors!(response, body_text)
                 end
                 delay = backoff_delay(response, attempt)
@@ -190,11 +197,12 @@ module LangChain::Providers
 
     # `Retry-After` (secondes) si présent, sinon backoff exponentiel + jitter.
     private def backoff_delay(response : HTTP::Client::Response, attempt : Int32) : Time::Span
-      if retry_after = response.headers["Retry-After"]?.try(&.to_f?)
-        return retry_after.seconds
-      end
-      delay = DEFAULT_BASE_DELAY * (2 ** (attempt - 1)) + rand(0.0..RETRY_JITTER_SECONDS)
-      delay.seconds
+      delay = if retry_after = response.headers["Retry-After"]?.try(&.to_f?)
+                retry_after.seconds
+              else
+                (DEFAULT_BASE_DELAY * (2 ** (attempt - 1)) + rand(0.0..RETRY_JITTER_SECONDS)).seconds
+              end
+      {delay, @max_retry_delay}.min
     end
 
     private def error_body(response : HTTP::Client::Response) : String

@@ -95,16 +95,35 @@ module LangChain::Providers
 
     # --- Streaming : text_delta + input_json_delta (fusion par index) ---
 
-    def stream(messages : Array(Core::Message), &block : Core::AIMessageChunk ->) : Core::AIMessage
+    # Événements d'erreur (`{"type":"error"}`, p.ex. `overloaded_error`)
+    # levés en erreur typée — jamais de réponse tronquée présentée comme un
+    # succès. `usage` : `input_tokens` de `message_start` + `output_tokens`
+    # (cumulés) du dernier `message_delta`.
+    def stream(messages : Array(Core::Message), config : Core::RunnableConfig? = nil,
+               &block : Core::AIMessageChunk ->) : Core::AIMessage
       system, conversation = convert_messages(messages)
       payload = build_payload(conversation, system, stream: true)
       full_content = String::Builder.new
       tool_acc = StreamingToolCallAccumulator.new
+      input_tokens = nil
+      output_tokens = nil
 
-      @pool.post_stream("/v1/messages", payload.to_json, headers) do |response|
+      @pool.post_stream("/v1/messages", payload.to_json, headers,
+        timeout: config.try(&.timeout)) do |response|
         SSEReader.each_event(response.body_io) do |event_json|
           event = JSON.parse(event_json)
           case event["type"]?.try(&.as_s?)
+          when "error"
+            StreamErrors.raise_if_error!(event)
+            raise Errors::APIError.new(500, "Erreur en cours de flux : #{event_json}")
+          when "message_start"
+            if tokens = event["message"]?.try(&.["usage"]?).try(&.["input_tokens"]?).try(&.as_i?)
+              input_tokens = tokens
+            end
+          when "message_delta"
+            if tokens = event["usage"]?.try(&.["output_tokens"]?).try(&.as_i?)
+              output_tokens = tokens
+            end
           when "content_block_start"
             content_block = event["content_block"]?
             next unless content_block
@@ -144,7 +163,13 @@ module LangChain::Providers
       end
 
       tool_calls = tool_acc.to_tool_calls
-      Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls)
+      usage = if input_tokens || output_tokens
+                prompt = input_tokens || 0
+                completion = output_tokens || 0
+                Core::TokenUsage.new(prompt_tokens: prompt, completion_tokens: completion,
+                  total_tokens: prompt + completion)
+              end
+      Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls, usage)
     rescue ex : Errors::AuthenticationError
       raise Errors::AuthenticationError.new(ex.status_code, "#{ex.message}#{auth_hint}")
     end
@@ -385,18 +410,24 @@ module LangChain::Providers
       content_blocks.each do |block|
         case block["type"]?.try(&.as_s?)
         when "text"
-          text_parts << block["text"].as_s
+          text_parts << (block["text"]?.try(&.as_s?) || "")
         when "tool_use"
+          id = block["id"]?.try(&.as_s?)
+          name = block["name"]?.try(&.as_s?)
+          unless id && name
+            raise Errors::MalformedResponseError.new("bloc tool_use sans id ou name", body)
+          end
           tool_calls << Core::ToolCall.new(
-            id: block["id"].as_s,
-            name: block["name"].as_s,
-            arguments: block["input"].to_json
+            id: id,
+            name: name,
+            arguments: (block["input"]? || JSON::Any.new({} of String => JSON::Any)).to_json
           )
         end
       end
       usage = data["usage"]?.try do |u|
-        prompt = u["input_tokens"]?.try(&.as_i) || 0
-        completion = u["output_tokens"]?.try(&.as_i) || 0
+        next unless u.as_h?
+        prompt = u["input_tokens"]?.try(&.as_i?) || 0
+        completion = u["output_tokens"]?.try(&.as_i?) || 0
         Core::TokenUsage.new(
           prompt_tokens: prompt,
           completion_tokens: completion,

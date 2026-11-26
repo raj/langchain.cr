@@ -77,6 +77,30 @@ counter = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, Int32).new
 length = chat | model | counter   # Hash → Int32, verified at compile time
 ```
 
+**Literal braces.** `{{` and `}}` render as `{` and `}` (like LangChain.py
+f-strings) — handy for a JSON example:
+`"Answer like this: {{\"city\": \"{city}\"}}"` only has `city` as a variable.
+
+**History inside a prompt (`MessagesPlaceholder`).** A placeholder receives
+a list of messages between two templates; `with_history` binds it to a
+memory re-read on every call — the chain input stays a plain
+`Hash(String, String)`:
+
+```crystal
+memory = LangChain::Memory::InMemoryChatHistory.new
+prompt = LangChain::Core::ChatPromptTemplate.from_messages([
+  {LangChain::Core::MessageRole::System, "You are a concise assistant."},
+  LangChain::Core::MessagesPlaceholder.new("history"),
+  {LangChain::Core::MessageRole::User, "{question}"},
+]).with_history("history", memory)
+
+chain = prompt | model | LangChain::Core::StringOutputParser.new
+```
+
+Without a bound source, pass the messages at call time
+(`prompt.format_messages(vars, {"history" => messages})`) or declare the
+placeholder `optional: true`.
+
 ## 4. Parallel execution: `batch`
 
 Every `Runnable` inherits `batch`, with **bounded** concurrency:

@@ -60,9 +60,11 @@ module LangChain::Core
     end
 
     # Messages initiaux : instruction système en mode prompt, entrée
-    # telle quelle en mode natif (le JSON est garanti par l'API).
+    # telle quelle en mode natif (le JSON est garanti par l'API). Toujours
+    # une COPIE : la boucle de réparation y ajoute des messages, qui ne
+    # doivent pas fuir dans le prompt de l'appelant.
     private def initial_messages(input : PromptValue) : Array(Message)
-      return input.to_messages if @native
+      return input.to_messages.dup if @native
       prompt_system = SystemMessage.new(
         "Vous devez répondre STRICTEMENT avec un objet JSON conforme sans aucun formatage Markdown."
       )

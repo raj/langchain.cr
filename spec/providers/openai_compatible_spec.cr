@@ -18,7 +18,37 @@ module LangChain::Providers
       payload = JSON.parse(server.last_body)
       payload["model"].as_s.should eq("gpt-4o-mini")
       payload["stream"].as_bool.should be_false
-      payload["temperature"].as_f.should eq(0.7)
+      # Revue : non envoyée par défaut (les modèles de raisonnement
+      # rejettent toute température ≠ défaut).
+      payload["temperature"]?.should be_nil
+      payload["max_tokens"]?.should be_nil
+      server.close
+    end
+
+    it "n'envoie temperature et max_tokens que s'ils sont définis" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAICompatibleChatModel.new("llama", api_key: "t", base_url: server.base_url,
+        temperature: 0.2, max_tokens: 64)
+      model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      payload = JSON.parse(server.last_body)
+      payload["temperature"].as_f.should eq(0.2)
+      payload["max_tokens"].as_i.should eq(64) # endpoints compatibles
+      server.close
+    end
+
+    it "OpenAIChatModel envoie max_completion_tokens (max_tokens déprécié)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      model = OpenAIChatModel.new("gpt-5", api_key: "t", base_url: server.base_url, max_tokens: 128)
+      model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      payload = JSON.parse(server.last_body)
+      payload["max_completion_tokens"].as_i.should eq(128)
+      payload["max_tokens"]?.should be_nil
       server.close
     end
 
@@ -321,8 +351,8 @@ module LangChain::Providers
       expect_raises(Errors::RateLimitError) do
         model.invoke([Core::HumanMessage.new("x")] of Core::Message)
       end
-      # 3 tentatives au total (max_retries par défaut)
-      server.request_count.should eq(3)
+      # requête initiale + 3 retries (max_retries par défaut)
+      server.request_count.should eq(4)
       server.close
     end
 
@@ -383,6 +413,88 @@ module LangChain::Providers
       tc.id.should eq("call_1")
       tc.name.should eq("weather")
       tc.arguments.should eq(%q({"city": "Paris"}))
+      server.close
+    end
+
+    it "stream : demande et restitue l'usage (stream_options.include_usage)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "ok"})
+        context.response << "data: #{({"choices" => [] of String,
+                                       "usage"   => {"prompt_tokens" => 7, "completion_tokens" => 2, "total_tokens" => 9}}).to_json}\n\n"
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      final = model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }
+      final.content.should eq("ok")
+      final.usage.not_nil!.total_tokens.should eq(9)
+      JSON.parse(server.last_body)["stream_options"]["include_usage"].as_bool.should be_true
+      server.close
+    end
+
+    it "stream_usage: false n'envoie pas stream_options" do
+      server = StubLLMServer.new do |context|
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("x", api_key: "t", base_url: server.base_url, stream_usage: false)
+      model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }
+      JSON.parse(server.last_body)["stream_options"]?.should be_nil
+      server.close
+    end
+
+    it "stream : lève l'erreur signalée en cours de flux (pas de réponse tronquée)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "Il fait "})
+        context.response << %(data: {"error": {"message": "quota dépassé", "type": "insufficient_quota"}}\n\n)
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      received = [] of String
+      expect_raises(Errors::RateLimitError, /en cours de flux \(insufficient_quota\) : quota dépassé/) do
+        model.stream([Core::HumanMessage.new("x")] of Core::Message) { |c| received << c.content }
+      end
+      received.should eq(["Il fait "])
+      server.close
+    end
+
+    it "stream : applique le timeout de RunnableConfig" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "début"})
+        context.response.flush
+        sleep 200.milliseconds
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      config = Core::RunnableConfig.new(timeout: 30.milliseconds)
+      expect_raises(Errors::TimeoutError, /stream/) do
+        model.stream([Core::HumanMessage.new("x")] of Core::Message, config) { |_| }
+      end
+      server.close
+    end
+
+    it "plafonne un Retry-After démesuré (max_retry_delay)" do
+      attempts = 0
+      server = StubLLMServer.new do |context|
+        attempts += 1
+        if attempts == 1
+          context.response.status_code = 503
+          context.response.headers["Retry-After"] = "3600"
+          context.response.print "maintenance"
+        else
+          context.response.print openai_completion("ok")
+        end
+      end.start
+
+      pool = ClientPool.new(URI.parse(server.base_url), max_retry_delay: 10.milliseconds)
+      started = Time.monotonic
+      pool.post_json("/chat/completions", "{}", HTTP::Headers.new).status_code.should eq(200)
+      (Time.monotonic - started).should be < 1.second
+      server.request_count.should eq(2)
       server.close
     end
 

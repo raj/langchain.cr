@@ -38,7 +38,13 @@ end
 - if the model streams tool calls, the corresponding fragments arrive in
   `chunk.tool_call_chunks` and are **merged by index**: the returned
   `AIMessage` carries complete, ready-to-use `tool_calls`;
-- the return value is the full `AIMessage` (content + tool_calls).
+- the return value is the full `AIMessage` (content + tool_calls +
+  `usage` — requested via `stream_options.include_usage` on OpenAI,
+  disable with `stream_usage: false`);
+- `model.stream(messages, config)` applies `config.timeout` between two
+  stream reads; an error reported mid-stream (e.g. Anthropic
+  `overloaded_error`) raises the typed error instead of returning a
+  truncated answer.
 
 ## 3. Mode 2 — channel-based streaming
 

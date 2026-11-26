@@ -90,6 +90,27 @@ class ExplodingTool < LangChain::Core::Tool
   end
 end
 
+enum Priority
+  Low
+  HighUrgent
+end
+
+struct TaggedArgs
+  include JSON::Serializable
+  include LangChain::Core::WithJsonSchema
+
+  @[JSON::Field(key: "userName", description: "Nom affiché")]
+  getter user_name : String
+  @[JSON::Field(ignore: true)]
+  getter cache : String = "interne"
+  @[JSON::Field(ignore_deserialize: true)]
+  getter computed : Int32 = 0
+  getter tags : Array(String)
+  getter matrix : Array(Array(Float64))?
+  getter stops : Array(Address)
+  getter priority : Priority
+end
+
 struct WeatherReport
   include JSON::Serializable
   getter city : String
@@ -146,6 +167,52 @@ module LangChain::Core
       address["type"].as_s.should eq("object")
       address["properties"]["city"]["type"].as_s.should eq("string")
       schema["required"].as_a.map(&.as_s).should contain("address")
+    end
+  end
+
+  describe "WithJsonSchema — fidélité à JSON::Serializable" do
+    it "utilise la clé JSON de @[JSON::Field(key:)] et non le nom de l'ivar" do
+      schema = TaggedArgs.json_schema
+      schema["properties"]["userName"]["type"].as_s.should eq("string")
+      schema["properties"]["userName"]["description"].as_s.should eq("Nom affiché")
+      schema["properties"]["user_name"]?.should be_nil
+      schema["required"].as_a.map(&.as_s).should contain("userName")
+    end
+
+    it "omet les champs ignore / ignore_deserialize (jamais lus par from_json)" do
+      props = TaggedArgs.json_schema(strict: true)["properties"].as_h
+      props.has_key?("cache").should be_false
+      props.has_key?("computed").should be_false
+    end
+
+    it "décrit les éléments des tableaux (items), récursivement" do
+      props = TaggedArgs.json_schema["properties"]
+      props["tags"]["items"]["type"].as_s.should eq("string")
+      props["matrix"]["items"]["type"].as_s.should eq("array")
+      props["matrix"]["items"]["items"]["type"].as_s.should eq("number")
+      stops = props["stops"]["items"]
+      stops["type"].as_s.should eq("object")
+      stops["properties"]["city"]["type"].as_s.should eq("string")
+    end
+
+    it "propage le mode strict aux objets des tableaux" do
+      props = TaggedArgs.json_schema(strict: true)["properties"]
+      props["stops"]["items"]["additionalProperties"].as_bool.should be_false
+      props["matrix"]["type"].as_a.map(&.as_s).should eq(["array", "null"])
+    end
+
+    it "mappe un enum sur string + enum (forme de to_json)" do
+      priority = TaggedArgs.json_schema["properties"]["priority"]
+      priority["type"].as_s.should eq("string")
+      priority["enum"].as_a.map(&.as_s).should eq(["low", "high_urgent"])
+    end
+
+    it "round-trip : un JSON conforme au schéma se désérialise" do
+      args = TaggedArgs.from_json(%({"userName": "raj", "tags": ["a"], "stops": [{"city": "Lyon"}],
+                                     "priority": "high_urgent", "matrix": [[1.5]]}))
+      args.user_name.should eq("raj")
+      args.priority.should eq(Priority::HighUrgent)
+      args.stops.first.city.should eq("Lyon")
     end
   end
 
@@ -286,6 +353,15 @@ module LangChain::Core
       expect_raises(Errors::ToolExecutionError, /Arguments invalides pour l'outil 'calculator'/) do
         CalculatorTool.new.call(%({}))
       end
+    end
+
+    it "n'impute pas au modèle une erreur JSON levée DANS execute" do
+      tool = TypedLambdaTool(SearchArgs).new("api", "Appelle une API") do |_|
+        JSON.parse("{réponse d'api cassée") # erreur interne à l'outil
+        "jamais"
+      end
+      error = expect_raises(JSON::ParseException) { tool.call(%({"query": "x"})) }
+      error.message.not_nil!.should_not contain("Arguments invalides")
     end
 
     it "supporte TypedLambdaTool via DSL" do
@@ -495,6 +571,18 @@ module LangChain::Core
 
       structured.invoke(StringPromptValue.new("liste")).query.should eq("ok")
       model.calls.size.should eq(2)
+    end
+
+    it "mode natif : la réparation ne modifie pas le prompt de l'appelant" do
+      # Revue : `to_messages` exposait le tableau interne du ChatPromptValue,
+      # auquel la boucle de réparation ajoutait ses messages.
+      model = NativeScriptedModel.new([
+        AIMessage.new("pas json"),
+        AIMessage.new(%({"query": "ok"})),
+      ])
+      prompt = ChatPromptValue.new([HumanMessage.new("liste").as(Message)])
+      StructuredOutputRunnable(SearchArgs).new(model, native: true).invoke(prompt)
+      prompt.messages.size.should eq(1)
     end
 
     it "le message d'erreur final porte la cause" do

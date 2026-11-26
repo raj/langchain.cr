@@ -10,6 +10,16 @@ class RecordingHandler < LangChain::Core::CallbackHandler
   end
 end
 
+# Valeur dont l'`inspect` est compté (coût du traçage).
+class InspectCounter
+  class_property calls = 0
+
+  def inspect(io : IO) : Nil
+    InspectCounter.calls += 1
+    io << "InspectCounter"
+  end
+end
+
 describe "callbacks de cycle de vie LCEL" do
   it "(prompt | model | parser) émet Start/End par stade" do
     handler = RecordingHandler.new
@@ -128,5 +138,19 @@ describe "callbacks de cycle de vie LCEL" do
             LangChain::Core::LambdaRunnable(Int32, Int32).new { |i| i * 10 }
     chain.invoke(1).should eq(20)                                      # sans config
     chain.invoke(1, LangChain::Core::RunnableConfig.new).should eq(20) # config sans callbacks
+  end
+
+  it "ne calcule aucune représentation (inspect) sans callbacks" do
+    # Revue : input.inspect / result.inspect étaient évalués à chaque stade,
+    # même sans consommateur — coûteux sur des documents volumineux.
+    chain = LangChain::Core::LambdaRunnable(InspectCounter, InspectCounter).new { |c| c } |
+            LangChain::Core::LambdaRunnable(InspectCounter, InspectCounter).new { |c| c }
+    InspectCounter.calls = 0
+    chain.invoke(InspectCounter.new, LangChain::Core::RunnableConfig.new)
+    InspectCounter.calls.should eq(0)
+
+    config = LangChain::Core::RunnableConfig.new(callbacks: [RecordingHandler.new.as(LangChain::Core::CallbackHandler)])
+    chain.invoke(InspectCounter.new, config)
+    InspectCounter.calls.should be > 0
   end
 end

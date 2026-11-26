@@ -53,12 +53,35 @@ module LangChain::Providers
       end
 
       response = @client.post_json("/embeddings", body_hash.to_json)
-      json = JSON.parse(response.body)
+      parse_embeddings(response.body, batch.size)
+    end
 
-      items = json["data"].as_a.sort_by { |item| item["index"].as_i }
-      items.map do |item|
-        item["embedding"].as_a.map(&.as_f)
+    # Défensif (cf. `OpenAICompatibleChatModel#parse_chat_response`) : toute
+    # structure inattendue → `Errors::MalformedResponseError`. Les
+    # composantes entières (`0`, `1`) sont acceptées comme flottants.
+    private def parse_embeddings(body : String, expected : Int32) : Array(Array(Float64))
+      json = begin
+        JSON.parse(body)
+      rescue JSON::ParseException
+        raise Errors::MalformedResponseError.new("Corps de réponse non JSON", body)
       end
+      items = json["data"]?.try(&.as_a?) ||
+              raise Errors::MalformedResponseError.new("Réponse sans tableau data", body)
+      vectors = items.map_with_index do |item, position|
+        index = item["index"]?.try(&.as_i?) || position
+        raw = item["embedding"]?.try(&.as_a?) ||
+              raise Errors::MalformedResponseError.new("Élément sans embedding", body)
+        vector = raw.map do |value|
+          value.as_f? || value.as_i64?.try(&.to_f64) ||
+            raise Errors::MalformedResponseError.new("Composante d'embedding non numérique", body)
+        end
+        {index, vector}
+      end
+      if vectors.size != expected
+        raise Errors::MalformedResponseError.new(
+          "#{vectors.size} embedding(s) reçu(s) pour #{expected} texte(s)", body)
+      end
+      vectors.sort_by(&.[0]).map(&.[1])
     end
   end
 end

@@ -73,13 +73,20 @@ or MCP tools.
 - responses are matched by `id`: server notifications (logs, progress) and
   late responses are ignored without shifting the exchanges;
 - every read is bounded by a timeout (`MCPTimeoutError` if the server stays
-  silent, 60 s by default, configurable);
+  silent, 60 s by default, configurable); a SINGLE reader fiber feeds a
+  channel, so after a timeout the late response is simply ignored and the
+  client stays in sync;
+- server-initiated requests are answered: `ping` (keep-alive), "method not
+  found" for capabilities not advertised (`roots/list`, `sampling/...`) —
+  never mistaken for the awaited response;
+- `list_tools` follows pagination (`nextCursor`);
 - JSON-RPC requests (`tools/list`, `tools/call`) are sent with an atomic
   incremental `id`, guarded by a mutex (multi-fiber safe);
 - definitions are parsed through `MCP::ToolDefinition` (mapping
   `inputSchema` → `input_schema`);
-- `Client.close` closes the streams and terminates the child process —
-  always call it when done.
+- `Client.close` closes the streams, terminates the child process and waits
+  for it (no zombie); a pending request is unblocked (`MCPError`) — always
+  call it when done.
 
 ## 5. Suggested MCP servers to try
 

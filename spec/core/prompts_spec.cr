@@ -30,6 +30,18 @@ describe LangChain::Core::PromptTemplate do
     t.format({"a" => "x", "literalement" => "{pas_une_variable}"}).should eq("x : {pas_une_variable}")
   end
 
+  it "échappe les accolades littérales avec {{ et }}" do
+    t = LangChain::Core::PromptTemplate.from_template(%(Réponds en JSON : {{"ville": "{ville}"}}))
+    t.input_variables.should eq(Set{"ville"})
+    t.format({"ville" => "Paris"}).should eq(%(Réponds en JSON : {"ville": "Paris"}))
+  end
+
+  it "{{var}} est le texte littéral {var}, pas une variable" do
+    t = LangChain::Core::PromptTemplate.from_template("{{nom}} vs {nom}")
+    t.input_variables.should eq(Set{"nom"})
+    t.format({"nom" => "Raj"}).should eq("{nom} vs Raj")
+  end
+
   it "est un Runnable(Hash, PromptValue)" do
     t = LangChain::Core::PromptTemplate.from_template("Hello {name}")
     value = t.invoke({"name" => "world"})
@@ -77,6 +89,59 @@ describe LangChain::Core::ChatPromptTemplate do
       {LangChain::Core::MessageRole::User, "{b}"},
     ])
     t.input_variables.should eq(Set{"a", "b"})
+  end
+
+  describe "MessagesPlaceholder" do
+    history = [
+      LangChain::Core::HumanMessage.new("Je m'appelle Raj").as(LangChain::Core::Message),
+      LangChain::Core::AIMessage.new("Enchanté Raj").as(LangChain::Core::Message),
+    ]
+
+    template = LangChain::Core::ChatPromptTemplate.from_messages([
+      {LangChain::Core::MessageRole::System, "Tu es {role}."},
+      LangChain::Core::MessagesPlaceholder.new("history"),
+      {LangChain::Core::MessageRole::User, "{question}"},
+    ])
+
+    it "insère les messages fournis à format_messages à la place du placeholder" do
+      msgs = template.format_messages({"role" => "utile", "question" => "Mon nom ?"},
+        {"history" => history})
+      msgs.map(&.content).should eq(["Tu es utile.", "Je m'appelle Raj", "Enchanté Raj", "Mon nom ?"])
+      msgs[2].should be_a(LangChain::Core::AIMessage)
+      template.input_variables.should eq(Set{"role", "question"})
+      template.message_variables.should eq(["history"])
+    end
+
+    it "with_history : la mémoire liée est relue à CHAQUE rendu (contrat LCEL inchangé)" do
+      memory = LangChain::Memory::InMemoryChatHistory.new
+      bound = template.with_history("history", memory)
+      input = {"role" => "utile", "question" => "q"}
+
+      bound.invoke(input).to_messages.size.should eq(2)
+      memory.add_user_message("salut")
+      bound.invoke(input).to_messages.map(&.content).should eq(["Tu es utile.", "salut", "q"])
+    end
+
+    it "with_messages retourne une copie (le gabarit d'origine reste non lié)" do
+      template.with_messages("history") { history }
+      expect_raises(ArgumentError, /Placeholder de messages 'history' sans source/) do
+        template.invoke({"role" => "x", "question" => "y"})
+      end
+    end
+
+    it "placeholder optionnel : rendu vide sans source" do
+      t = LangChain::Core::ChatPromptTemplate.from_messages([
+        LangChain::Core::MessagesPlaceholder.new("history", optional: true),
+        {LangChain::Core::MessageRole::User, "{q}"},
+      ])
+      t.invoke({"q" => "x"}).to_messages.map(&.content).should eq(["x"])
+    end
+
+    it "rejette la liaison d'un placeholder inexistant" do
+      expect_raises(ArgumentError, /Aucun MessagesPlaceholder nommé 'autre'/) do
+        template.with_messages("autre") { history }
+      end
+    end
   end
 end
 

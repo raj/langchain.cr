@@ -118,6 +118,12 @@ describe LangChain::Core::Runnable do
         flaky.batch([1, 2, 3])
       end
     end
+
+    it "rejette max_concurrency < 1 au lieu de bloquer indéfiniment" do
+      runnable = LangChain::Core::LambdaRunnable(Int32, Int32).new { |i| i }
+      config = LangChain::Core::RunnableConfig.new(max_concurrency: 0)
+      expect_raises(ArgumentError, /max_concurrency/) { runnable.batch([1], config) }
+    end
   end
 
   it "LambdaRunnable expose le constructeur ergonomique" do

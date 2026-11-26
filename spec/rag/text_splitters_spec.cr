@@ -78,5 +78,41 @@ module LangChain::RAG
       chunks.size.should be >= 2
       chunks.all? { |c| c.size <= 40 }.should be_true
     end
+
+    it "conserve le marqueur de titre en tête des chunks (keep_separator)" do
+      # Revue : le séparateur `"\n# "` était supprimé → « Titre B » sans `# `.
+      splitter = MarkdownTextSplitter.new(chunk_size: 30, chunk_overlap: 0)
+      chunks = splitter.split_text("# Titre A\nun texte assez long ici\n# Titre B\nautre texte assez long")
+      chunks.should contain("# Titre B")
+      chunks.first.should eq("# Titre A")
+      chunks.join(" ").should_not contain("\nTitre B")
+    end
+  end
+
+  describe "keep_separator" do
+    it "rattache le séparateur au segment suivant et reconstitue le texte" do
+      splitter = CharacterTextSplitter.new(separator: ". ", chunk_size: 200, chunk_overlap: 0,
+        keep_separator: true, strip_whitespace: false)
+      splitter.split_text("Un. Deux. Trois").should eq(["Un. Deux. Trois"])
+    end
+
+    it "RecursiveCharacterTextSplitter conserve les séparateurs par défaut" do
+      RecursiveCharacterTextSplitter.new.keep_separator?.should be_true
+      CharacterTextSplitter.new.keep_separator?.should be_false
+    end
+  end
+
+  describe "split_documents" do
+    it "dérive un id unique par chunk d'un document identifié" do
+      doc = Core::Document.new("Section 1\n\nSection 2", id: "readme")
+      chunks = CharacterTextSplitter.new(separator: "\n\n", chunk_size: 15, chunk_overlap: 0).split_documents([doc])
+      chunks.map(&.id).should eq(["readme:0", "readme:1"])
+    end
+
+    it "laisse l'id à nil pour un document sans id" do
+      chunks = CharacterTextSplitter.new(separator: "\n\n", chunk_size: 3, chunk_overlap: 0)
+        .split_documents([Core::Document.new("A\n\nB")])
+      chunks.map(&.id).should eq([nil, nil])
+    end
   end
 end

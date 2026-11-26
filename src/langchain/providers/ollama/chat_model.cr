@@ -10,7 +10,7 @@ module LangChain::Providers
       model : String,
       base_url : String = "http://localhost:11434/v1",
       api_key : String = "ollama",
-      temperature : Float64 = 0.7,
+      temperature : Float64? = nil,
       max_tokens : Int32? = nil,
       top_p : Float64? = nil,
       stop : Array(String)? = nil,

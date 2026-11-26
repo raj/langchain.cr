@@ -41,8 +41,14 @@ The recursive splitter tries separators in order
 between lines, then between words — breaking a word is the last resort.
 Metadata is preserved per chunk via `split_documents`.
 
-Variants: `CharacterTextSplitter` (a single separator, default `"\n\n"`) and
-`MarkdownTextSplitter` (preserves headings and code blocks).
+Separators are **kept** at the start of the chunk that follows them
+(`keep_separator: true` by default, like LangChain.py): a chunk starting at
+a Markdown heading keeps its `# `. An identified document (`Document#id`)
+yields chunks with unique ids `"<id>:<rank>"`.
+
+Variants: `CharacterTextSplitter` (a single separator, default `"\n\n"`,
+separator dropped by default) and `MarkdownTextSplitter` (preserves
+headings and code blocks).
 
 ## 3. Indexing
 

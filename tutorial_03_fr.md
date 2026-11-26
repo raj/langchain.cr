@@ -77,6 +77,30 @@ compte = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, Int32).new(
 longueur = chat | model | compte   # Hash → Int32, validé à la compilation
 ```
 
+**Accolades littérales.** `{{` et `}}` produisent `{` et `}` (comme les
+f-strings de LangChain.py) — pratique pour montrer un exemple JSON :
+`"Réponds ainsi : {{\"ville\": \"{ville}\"}}"` n'a que `ville` pour variable.
+
+**Historique dans un prompt (`MessagesPlaceholder`).** Un emplacement
+réservé reçoit une liste de messages entre deux gabarits ; `with_history`
+le lie à une mémoire relue à chaque appel — l'entrée de la chaîne reste un
+simple `Hash(String, String)` :
+
+```crystal
+memoire = LangChain::Memory::InMemoryChatHistory.new
+prompt = LangChain::Core::ChatPromptTemplate.from_messages([
+  {LangChain::Core::MessageRole::System, "Tu es un assistant concis."},
+  LangChain::Core::MessagesPlaceholder.new("history"),
+  {LangChain::Core::MessageRole::User, "{question}"},
+]).with_history("history", memoire)
+
+chain = prompt | model | LangChain::Core::StringOutputParser.new
+```
+
+Sans source liée, passez les messages à l'appel
+(`prompt.format_messages(vars, {"history" => messages})`) ou déclarez
+l'emplacement `optional: true`.
+
 ## 4. Exécution en parallèle : `batch`
 
 Tout `Runnable` hérite de `batch`, à concurrence **bornée** :

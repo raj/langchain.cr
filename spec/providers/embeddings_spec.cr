@@ -79,6 +79,45 @@ module LangChain::Providers
       server.close
     end
 
+    it "accepte des composantes entières (JSON 0 / 1)" do
+      server = StubLLMServer.new do |context|
+        context.response.print %({"data": [{"index": 0, "embedding": [0, 1, 0.5]}]})
+      end.start
+
+      embeddings = OpenAICompatibleEmbeddings.new(api_key: "t", base_url: server.base_url)
+      embeddings.embed_query("x").should eq([0.0, 1.0, 0.5])
+      server.close
+    end
+
+    it "lève MalformedResponseError sur une réponse inattendue" do
+      server = StubLLMServer.new do |context|
+        context.response.print "<html>proxy</html>"
+      end.start
+
+      embeddings = OpenAICompatibleEmbeddings.new(api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::MalformedResponseError, /non JSON/) { embeddings.embed_query("x") }
+      server.close
+    end
+
+    it "lève MalformedResponseError si le nombre de vecteurs ne correspond pas" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_embeddings_response([[0.1]])
+      end.start
+
+      embeddings = OpenAICompatibleEmbeddings.new(api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::MalformedResponseError, /1 embedding\(s\) reçu\(s\) pour 2/) do
+        embeddings.embed_documents(["a", "b"])
+      end
+      server.close
+    end
+
+    it "OpenAIEmbeddings / OllamaEmbeddings transmettent max_retries et batch_size" do
+      OpenAIEmbeddings.new(api_key: "t", max_retries: 1, batch_size: 16).batch_size.should eq(16)
+      ollama = OllamaEmbeddings.new(max_retries: 0, batch_size: 8)
+      ollama.max_retries.should eq(0)
+      ollama.batch_size.should eq(8)
+    end
+
     it "gère une liste vide sans appel réseau" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 500

@@ -8,17 +8,14 @@ module LangChain::RAG
       chunk_size : Int32 = 1000,
       chunk_overlap : Int32 = 200,
       strip_whitespace : Bool = true,
+      keep_separator : Bool = false,
     )
-      super(chunk_size: chunk_size, chunk_overlap: chunk_overlap, strip_whitespace: strip_whitespace)
+      super(chunk_size: chunk_size, chunk_overlap: chunk_overlap,
+        strip_whitespace: strip_whitespace, keep_separator: keep_separator)
     end
 
     def split_text(text : String) : Array(String)
-      splits = if @separator.empty?
-                 text.chars.map(&.to_s)
-               else
-                 text.split(@separator)
-               end
-      merge_splits(splits, @separator)
+      merge_splits(split_on(text, @separator), merge_separator(@separator))
     end
   end
 end

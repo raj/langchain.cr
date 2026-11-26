@@ -121,6 +121,48 @@ module LangChain::Memory
       end
     end
 
+    it "from_json remplace la conversation en une écriture, intacte si le JSON est invalide" do
+      path = file_history_path
+      begin
+        history = FileChatHistory.new(path)
+        history.add_user_message("ancien")
+
+        source = InMemoryChatHistory.new
+        source.add_user_message("q")
+        source.add_ai_message("r")
+        history.from_json(source.to_json)
+        FileChatHistory.new(path).messages.map(&.content).should eq(["q", "r"])
+
+        expect_raises(JSON::ParseException) { history.from_json("[{cassé") }
+        FileChatHistory.new(path).messages.map(&.content).should eq(["q", "r"])
+      ensure
+        File.delete(path) if File.exists?(path)
+      end
+    end
+
+    it "messages retourne une copie : la muter n'altère pas l'historique" do
+      path = file_history_path
+      begin
+        history = FileChatHistory.new(path)
+        history.add_user_message("a")
+        history.messages << Core::HumanMessage.new("fantôme")
+        history.messages.size.should eq(1)
+      ensure
+        File.delete(path) if File.exists?(path)
+      end
+    end
+
+    it "add_messages persiste un lot en une fois" do
+      path = file_history_path
+      begin
+        history = FileChatHistory.new(path)
+        history.add_messages([Core::HumanMessage.new("a"), Core::AIMessage.new("b")] of Core::Message)
+        FileChatHistory.new(path).messages.map(&.content).should eq(["a", "b"])
+      ensure
+        File.delete(path) if File.exists?(path)
+      end
+    end
+
     it "rejette une fenêtre < 1" do
       expect_raises(ArgumentError, /window doit être au moins égal à 1/) do
         FileChatHistory.new(file_history_path, window: 0)

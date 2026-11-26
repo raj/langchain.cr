@@ -7,7 +7,7 @@ class StreamScriptedModel < LangChain::Core::BaseChatModel
     LangChain::Core::AIMessage.new(@deltas.join)
   end
 
-  def stream(messages : Array(LangChain::Core::Message),
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
              &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
     @deltas.each { |delta| yield LangChain::Core::AIMessageChunk.new(delta) }
     LangChain::Core::AIMessage.new(@deltas.join)
@@ -30,7 +30,7 @@ class FailingStreamModel < LangChain::Core::BaseChatModel
     raise LangChain::Errors::AuthenticationError.new(401, "clé invalide")
   end
 
-  def stream(messages : Array(LangChain::Core::Message),
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
              &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
     @deltas.each { |delta| yield LangChain::Core::AIMessageChunk.new(delta) }
     raise LangChain::Errors::AuthenticationError.new(401, "clé invalide")

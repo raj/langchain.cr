@@ -39,7 +39,13 @@ end
 - si le modèle appelle des outils en streamant, les fragments correspondants
   arrivent dans `chunk.tool_call_chunks` et sont **fusionnés par index** :
   l'`AIMessage` retourné porte des `tool_calls` complets et exploitables ;
-- la valeur de retour est l'`AIMessage` intégral (contenu + tool_calls).
+- la valeur de retour est l'`AIMessage` intégral (contenu + tool_calls +
+  `usage` — demandé via `stream_options.include_usage` côté OpenAI,
+  désactivable avec `stream_usage: false`) ;
+- `model.stream(messages, config)` applique `config.timeout` entre deux
+  lectures du flux ; une erreur signalée en cours de flux (p.ex.
+  `overloaded_error` Anthropic) lève l'erreur typée au lieu de livrer une
+  réponse tronquée.
 
 ## 3. Mode 2 — streaming par canal
 

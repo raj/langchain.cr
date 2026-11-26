@@ -46,8 +46,12 @@ module LangChain::Agents
     # conservant `disable_parallel_tool_use`. `auto` et `none` s'appliquent
     # à tous les tours. NB : `ToolChoice.none` est incohérent avec un agent
     # (boucle ReAct sans outils) — non interdit, mais sans intérêt.
-    def run(user_prompt : String, system_prompt : String? = nil) : Core::AIMessage
-      execute(user_prompt, system_prompt, streaming: false) { |_| }
+    #
+    # `config` est transmis à chaque appel du modèle (`timeout`, callbacks)
+    # et exposé aux middlewares via `AgentState#config`.
+    def run(user_prompt : String, system_prompt : String? = nil,
+            config : Core::RunnableConfig? = nil) : Core::AIMessage
+      execute(user_prompt, system_prompt, config, streaming: false) { |_| }
     end
 
     # Streaming de la boucle ReAct : événements au fil de l'eau (cf. `AgentStreamEvent`).
@@ -59,16 +63,18 @@ module LangChain::Agents
     # (`AgentMaxIterationsError`, erreurs d'API, ...) le sont comme avec
     # `run` — les événements déjà émis restent valides.
     def run_stream(user_prompt : String, system_prompt : String? = nil,
+                   config : Core::RunnableConfig? = nil,
                    &on_event : AgentStreamEvent ->) : Core::AIMessage
-      execute(user_prompt, system_prompt, streaming: true) { |event| on_event.call(event) }
+      execute(user_prompt, system_prompt, config, streaming: true) { |event| on_event.call(event) }
     end
 
     # Implémentation partagée de `run` / `run_stream` : même sémantique,
     # seule la façon d'appeler le modèle diffère (`invoke` vs `stream` +
     # émission d'événements via `on_event`).
-    private def execute(user_prompt : String, system_prompt : String?, streaming : Bool,
+    private def execute(user_prompt : String, system_prompt : String?,
+                        config : Core::RunnableConfig?, streaming : Bool,
                         &on_event : AgentStreamEvent ->) : Core::AIMessage
-      state = AgentState.new(max_iterations: @max_iterations)
+      state = AgentState.new(max_iterations: @max_iterations, config: config)
       if sys = system_prompt
         state.messages << Core::SystemMessage.new(sys)
       end
@@ -107,13 +113,13 @@ module LangChain::Agents
         # Appel LLM avec transmission de l'historique complet. En streaming,
         # `stream` yield les deltas puis retourne l'AIMessage agrégée.
         ai_message = if streaming
-                       model_with_tools.stream(state.messages) do |chunk|
+                       model_with_tools.stream(state.messages, config) do |chunk|
                          unless chunk.content.empty?
                            on_event.call(AgentStreamEvent.text_delta(chunk.content))
                          end
                        end
                      else
-                       model_with_tools.invoke(state.messages)
+                       model_with_tools.invoke(state.messages, config)
                      end
         state.messages << ai_message
 

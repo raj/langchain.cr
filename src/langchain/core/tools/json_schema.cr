@@ -5,9 +5,16 @@ module LangChain::Core
   # l'annotation standard `@[JSON::Field(description: "...")]`.
   #
   # Types mappés : `String` → string, `Bool` → boolean, `Int*` → integer,
-  # `Float*` → number, `Array` → array, types imbriquant `WithJsonSchema`
-  # → object (récursif), autres → schéma libre. Un ivar nilable ou doté
-  # d'une valeur par défaut n'est pas listé dans `required`.
+  # `Float*` → number, `Array(T)` → array avec `items` (récursif), enum
+  # (non `@[Flags]`) → string + `enum` (noms en snake_case, la forme de
+  # `to_json` ; `from_json` les accepte), types incluant `WithJsonSchema` →
+  # object (récursif), autres → schéma libre. Un ivar nilable ou doté d'une
+  # valeur par défaut n'est pas listé dans `required`.
+  #
+  # Fidélité à `JSON::Serializable` : le nom de propriété est la clé JSON
+  # (`@[JSON::Field(key: "userName")]`), et les champs `ignore: true` ou
+  # `ignore_deserialize: true` (jamais lus par `from_json`) sont omis du
+  # schéma.
   #
   # ## Mode strict (`json_schema(strict: true)`)
   # Format exigé par les sorties structurées (OpenAI Structured Outputs,
@@ -24,9 +31,8 @@ module LangChain::Core
   # ## Limites connues
   # - Les unions (`Int32 | String`) sont mappées sur le PREMIER type non
   #   nil de l'union — le schéma généré est alors approximatif.
-  # - `Array(T)` produit `{"type": "array"}` sans `items` (le type des
-  #   éléments n'est pas décrit).
-  # - Les enums et `Hash(...)` tombent dans le cas « schéma libre ».
+  # - `Hash(...)` et les enums `@[Flags]` tombent dans le cas « schéma
+  #   libre » (non supporté par le mode strict des APIs).
   #
   # ```
   # struct CalculatorArgs
@@ -45,36 +51,30 @@ module LangChain::Core
       # `strict : Bool = false` : mode strict des sorties structurées
       # (cf. doc du module). Paramètre RUNTIME — la décision vit dans le
       # `SchemaBuilder` ; les interpolations macro restent des littéraux
-      # compile-time (req, types) et `strict` est du code généré.
+      # compile-time (clés, req, types) et `strict` est du code généré.
       def self.json_schema(strict : Bool = false) : ::JSON::Any
         {% verbatim do %}
           builder = ::LangChain::Core::SchemaBuilder.new(strict)
           {% for ivar in @type.instance_vars %}
             {%
-              type = ivar.type
-              if type.nilable?
-                non_nil = type.union_types.reject { |t| t.resolve == ::Nil }.first
-              else
-                non_nil = type
-              end
               ann = ivar.annotation(::JSON::Field)
-              desc = ann && ann[:description]
-              req = !type.nilable? && !ivar.has_default_value?
+              skip = ann && (ann[:ignore] || ann[:ignore_deserialize])
             %}
-            {% if non_nil.resolve == ::String %}
-              builder.string({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
-            {% elsif non_nil.resolve == ::Bool %}
-              builder.boolean({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
-            {% elsif non_nil.resolve < ::Int %}
-              builder.integer({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
-            {% elsif non_nil.resolve < ::Float %}
-              builder.number({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
-            {% elsif non_nil.resolve < ::Array %}
-              builder.array({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
-            {% elsif non_nil.resolve < ::LangChain::Core::WithJsonSchema %}
-              builder.object_schema({{ ivar.name.stringify }}, {{ non_nil }}.json_schema(strict), required: {{ req }})
-            {% else %}
-              builder.any({{ ivar.name.stringify }}, {{ desc }}, required: {{ req }})
+            {% unless skip %}
+              {%
+                type = ivar.type
+                if type.nilable?
+                  non_nil = type.union_types.reject { |t| t.resolve == ::Nil }.first
+                else
+                  non_nil = type
+                end
+                key = (ann && ann[:key]) || ivar.name.stringify
+                desc = ann && ann[:description]
+                req = !type.nilable? && !ivar.has_default_value?
+              %}
+              builder.property({{ key }},
+                ::LangChain::Core::SchemaBuilder.fragment({{ non_nil }}, strict),
+                {{ desc }}, required: {{ req }})
             {% end %}
           {% end %}
           builder.to_schema
@@ -96,42 +96,54 @@ module LangChain::Core
     def initialize(@strict : Bool = false)
     end
 
-    def string(name : String, description : String?, required : Bool) : Nil
-      add(name, {"type" => JSON::Any.new("string")}, description, required)
+    # Fragment de schéma d'un TYPE (résolu à la compilation, récursif pour
+    # les tableaux et objets imbriqués). `strict` est l'expression runtime
+    # propagée aux objets imbriqués.
+    macro fragment(type, strict)
+      {% t = type.resolve %}
+      {% if t.union? %}
+        {% t = t.union_types.reject { |m| m == ::Nil }.first %}
+      {% end %}
+      {% if t == ::String %}
+        ::JSON::Any.new({"type" => ::JSON::Any.new("string")})
+      {% elsif t == ::Bool %}
+        ::JSON::Any.new({"type" => ::JSON::Any.new("boolean")})
+      {% elsif t < ::Int %}
+        ::JSON::Any.new({"type" => ::JSON::Any.new("integer")})
+      {% elsif t < ::Float %}
+        ::JSON::Any.new({"type" => ::JSON::Any.new("number")})
+      {% elsif t < ::Array %}
+        ::JSON::Any.new({
+          "type"  => ::JSON::Any.new("array"),
+          "items" => ::LangChain::Core::SchemaBuilder.fragment({{ t.type_vars.first }}, {{ strict }}),
+        })
+      {% elsif t < ::Enum && !t.annotation(::Flags) %}
+        ::JSON::Any.new({
+          "type" => ::JSON::Any.new("string"),
+          "enum" => ::JSON::Any.new([
+            {% for member in t.constants %}
+              ::JSON::Any.new({{ member.stringify.underscore }}),
+            {% end %}
+          ] of ::JSON::Any),
+        })
+      {% elsif t < ::LangChain::Core::WithJsonSchema %}
+        {{ t }}.json_schema({{ strict }})
+      {% else %}
+        ::JSON::Any.new({} of String => ::JSON::Any)
+      {% end %}
     end
 
-    def boolean(name : String, description : String?, required : Bool) : Nil
-      add(name, {"type" => JSON::Any.new("boolean")}, description, required)
-    end
-
-    def integer(name : String, description : String?, required : Bool) : Nil
-      add(name, {"type" => JSON::Any.new("integer")}, description, required)
-    end
-
-    def number(name : String, description : String?, required : Bool) : Nil
-      add(name, {"type" => JSON::Any.new("number")}, description, required)
-    end
-
-    def array(name : String, description : String?, required : Bool) : Nil
-      add(name, {"type" => JSON::Any.new("array")}, description, required)
-    end
-
-    def any(name : String, description : String?, required : Bool) : Nil
-      # Schéma libre : pas de champ `type` à unionner en mode strict.
-      add(name, Hash(String, JSON::Any).new, description, required)
-    end
-
-    def object_schema(name : String, schema : JSON::Any, required : Bool) : Nil
-      if @strict
-        if hash = schema.as_h?
-          hash = hash.dup
-          unless required
-            hash["type"] = nullable_type(JSON::Any.new("object"))
-          end
-          schema = JSON::Any.new(hash)
-        end
+    # Déclare une propriété. En mode strict, un champ non requis (nilable
+    # ou à défaut — les deux acceptent `null` explicite dans `from_json`)
+    # reçoit une union `type: [T, "null"]` et devient requis.
+    def property(name : String, fragment : JSON::Any, description : String?,
+                 required : Bool) : Nil
+      schema = fragment.as_h.dup
+      schema["description"] = JSON::Any.new(description) if description
+      if @strict && !required && (type = schema["type"]?)
+        schema["type"] = JSON::Any.new([type, JSON::Any.new("null")])
       end
-      @properties[name] = schema
+      @properties[name] = JSON::Any.new(schema)
       @required << JSON::Any.new(name) if required || @strict
     end
 
@@ -143,24 +155,6 @@ module LangChain::Core
       }
       root["additionalProperties"] = JSON::Any.new(false) if @strict
       JSON::Any.new(root)
-    end
-
-    private def add(name : String, type_fragment : Hash(String, JSON::Any),
-                    description : String?, required : Bool) : Nil
-      if description
-        type_fragment["description"] = JSON::Any.new(description)
-      end
-      if @strict && !required
-        # Optionnalité en mode strict : union du type avec null
-        # (`from_json` accepte null pour nilable ET pour défaut conservé).
-        type_fragment["type"] = nullable_type(type_fragment["type"]) if type_fragment["type"]?
-      end
-      @properties[name] = JSON::Any.new(type_fragment)
-      @required << JSON::Any.new(name) if required || @strict
-    end
-
-    private def nullable_type(type : JSON::Any) : JSON::Any
-      JSON::Any.new([type, JSON::Any.new("null")])
     end
   end
 end

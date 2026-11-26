@@ -22,8 +22,11 @@ module LangChain::Core
     end
 
     # Streaming par bloc (itérateur avec yield). Retourne l'`AIMessage`
-    # complet reconstitué à l'issue du flux.
-    abstract def stream(messages : Array(Message), &block : AIMessageChunk ->) : AIMessage
+    # complet reconstitué à l'issue du flux (`usage` inclus quand le
+    # fournisseur le rapporte). `config` : même rôle que pour `invoke`
+    # (`timeout` appliqué entre deux lectures du flux).
+    abstract def stream(messages : Array(Message), config : RunnableConfig? = nil,
+                        &block : AIMessageChunk ->) : AIMessage
 
     # Streaming via Channel Crystal (CSP) : producteur/consommateur découplés.
     #
@@ -40,11 +43,12 @@ module LangChain::Core
     # reste bloquée en émission une fois le buffer plein.
     STREAM_CHANNEL_BUFFER = 32
 
-    def stream_channel(messages : Array(Message)) : Channel(AIMessageChunk)
+    def stream_channel(messages : Array(Message),
+                       config : RunnableConfig? = nil) : Channel(AIMessageChunk)
       channel = ChunkChannel.new(STREAM_CHANNEL_BUFFER)
       spawn do
         begin
-          stream(messages) do |chunk|
+          stream(messages, config) do |chunk|
             channel.send(chunk)
           end
           channel.close
@@ -64,7 +68,7 @@ module LangChain::Core
     # consommateur (`consume_channel`) — ex. `prompt | model | parser`.
     def stream_chunks_channel(input : PromptValue,
                               config : RunnableConfig? = nil) : Channel(AIMessageChunk)
-      stream_channel(input.to_messages)
+      stream_channel(input.to_messages, config)
     end
 
     # Les modèles sont les producteurs de fragments du protocole delta

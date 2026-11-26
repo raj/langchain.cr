@@ -5,7 +5,7 @@ class EchoModel < LangChain::Core::BaseChatModel
     LangChain::Core::AIMessage.new(input.to_string)
   end
 
-  def stream(messages : Array(LangChain::Core::Message), &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil, &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
     raise NotImplementedError.new("stream non supporté par EchoModel")
   end
 

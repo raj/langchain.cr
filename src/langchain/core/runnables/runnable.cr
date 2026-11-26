@@ -89,6 +89,10 @@ module LangChain::Core
     # échoue, la première exception (par index croissant) est levée à l'issue.
     def batch(inputs : Enumerable(Input), config : RunnableConfig? = nil) : Array(Output)
       limit = config.try(&.max_concurrency) || DEFAULT_BATCH_CONCURRENCY
+      # Une borne < 1 n'accorderait aucun jeton : deadlock garanti.
+      if limit < 1
+        raise ArgumentError.new("max_concurrency doit être au moins égal à 1 (reçu : #{limit})")
+      end
       permits = Channel(Nil).new(limit)
       limit.times { permits.send(nil) }
 

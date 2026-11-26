@@ -18,15 +18,25 @@ module LangChain::Core
     # CHAQUE consommateur de callbacks de la config. Les chaînes imbriquées
     # produisent ainsi l'arbre de spans complet : chaque stade, modèle inclus,
     # apparaît à sa place — sans instrumenter les modèles eux-mêmes.
+    #
+    # Sans callbacks, AUCUN coût de traçage : les représentations
+    # (`inspect`, potentiellement volumineuses — documents RAG, longues
+    # conversations) ne sont calculées que si un consommateur existe.
     private def run_stage(runnable : Runnable(In, Out), input : In,
                           config : RunnableConfig?) : Out forall In, Out
+      return runnable.invoke(input, config) unless traced?(config)
+
       emit_event(config, RunnableEvent::Kind::Start, runnable.class.name, input_repr: input.inspect)
       result = runnable.invoke(input, config)
       emit_event(config, RunnableEvent::Kind::End, runnable.class.name, output_repr: result.inspect)
       result
     rescue ex : Exception
-      emit_event(config, RunnableEvent::Kind::Error, runnable.class.name, error: ex)
+      emit_event(config, RunnableEvent::Kind::Error, runnable.class.name, error: ex) if traced?(config)
       raise ex
+    end
+
+    private def traced?(config : RunnableConfig?) : Bool
+      !!config.try { |c| !c.callbacks.empty? }
     end
 
     private def emit_event(config : RunnableConfig?, kind : RunnableEvent::Kind,
@@ -34,11 +44,9 @@ module LangChain::Core
                            output_repr : String? = nil,
                            error : Exception? = nil) : Nil
       return unless config
-      callbacks = config.callbacks
-      return if callbacks.empty?
       event = RunnableEvent.new(kind, name, config.tags, config.metadata,
         input_repr: input_repr, output_repr: output_repr, error: error)
-      callbacks.each(&.on_event(event))
+      config.callbacks.each(&.on_event(event))
     end
 
     # Streaming composé — négociation d'un FAST-PATH delta, sinon repli.

@@ -74,13 +74,20 @@ classes Crystal locales ou des outils MCP.
 - les réponses sont appariées par `id` : les notifications serveur (logs,
   progression) et réponses tardives sont ignorées sans décaler les échanges ;
 - chaque lecture est bornée par un timeout (`MCPTimeoutError` si le serveur
-  reste muet, 60 s par défaut, configurable) ;
+  reste muet, 60 s par défaut, configurable) ; une fiber de lecture UNIQUE
+  alimente un canal, si bien qu'après un timeout la réponse tardive est
+  simplement ignorée et le client reste synchronisé ;
+- les requêtes émises par le serveur sont répondues : `ping` (keep-alive),
+  « méthode introuvable » pour les capacités non annoncées (`roots/list`,
+  `sampling/...`) — jamais confondues avec la réponse attendue ;
+- `list_tools` suit la pagination (`nextCursor`) ;
 - les requêtes JSON-RPC (`tools/list`, `tools/call`) partent avec un `id`
   incrémental atomique, protégées par un mutex (usage multi-fibers sûr) ;
 - les définitions sont relues via `MCP::ToolDefinition` (mapping
   `inputSchema` → `input_schema`) ;
-- `Client.close` ferme les flux et termine le processus fils — appelez-le
-  toujours en fin de session.
+- `Client.close` ferme les flux, termine le processus fils et attend sa fin
+  (pas de zombie) ; une requête en attente est débloquée (`MCPError`) —
+  appelez-le toujours en fin de session.
 
 ## 5. Suggestions de serveurs MCP à essayer
 

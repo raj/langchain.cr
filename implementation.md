@@ -1633,6 +1633,23 @@ module LangChain::Errors
 end
 ```
 
+### 4.3 Décisions issues de la revue de code (novembre 2026)
+
+| Sujet | Décision |
+|---|---|
+| Erreurs de streaming | `ChunkChannel` (sous-classe de `Channel(AIMessageChunk)`) : l'erreur du producteur est relancée chez le consommateur en fin de flux ; un événement SSE `error` (Anthropic `{"type":"error"}`, OpenAI `{"error":…}`) lève l'erreur typée (`StreamErrors`, statut équivalent : 429 → `RateLimitError`, `overloaded_error` → 529). |
+| Contrat de streaming | `BaseChatModel#stream(messages, config = nil, &)` : `config.timeout` appliqué au flux ; `AIMessage` final avec `usage` (OpenAI `stream_options.include_usage`, Anthropic `message_start`/`message_delta`). |
+| Agents | `handle_tool_errors` (défaut) : erreurs corrigibles → `ToolMessage(status: Error)` ; `tool_choice` contraignant limité au 1er tour ; `RunnableConfig` propagée (modèle, `AgentState#config` pour les middlewares, `AgentExecutor#invoke`). |
+| OpenAI | `temperature` / `max_tokens` envoyés seulement si définis ; `OpenAIChatModel` → `max_completion_tokens`. |
+| Retries | `max_retries` = nombre de NOUVELLES tentatives (3 → 4 requêtes) ; attente plafonnée (`max_retry_delay`, 30 s). |
+| Schémas | Clé `@[JSON::Field(key:)]`, champs `ignore`/`ignore_deserialize` omis, `items` récursif, enums → `string` + `enum`. |
+| Sanitizer JSON | La structure ouverte en premier (`{` ou `[`) l'emporte (tableaux d'objets). |
+| Prompts | `{{`/`}}` littéraux ; `MessagesPlaceholder` + `with_messages`/`with_history`. |
+| Splitters | `keep_separator` (défaut `true` pour récursif/Markdown) ; ids de chunks `"<id>:<rang>"`. |
+| MCP | Fiber de lecture unique (resynchronisation après timeout), requêtes serveur répondues (`ping`), pagination `nextCursor`, `close` sans verrou + `wait`. |
+| Mémoire | `FileChatHistory#from_json`/`add_messages` en une écriture atomique ; `messages` copie lue sous verrou. |
+| LCEL | Traçage sans coût hors callbacks (`inspect` paresseux) ; `batch` rejette `max_concurrency < 1`. |
+
 ---
 
 ## 5. Matrice de Recette & Suites de Tests

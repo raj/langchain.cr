@@ -134,6 +134,10 @@ Le projet suit la feuille de route détaillée dans [implementation.md](implemen
 - [x] callbacks/tracing LCEL : `RunnableEvent` (Start/End/Error) + `CallbackHandler`/`Tracer`, arbre de spans par stade dans `Chain#invoke`
 - [x] filtres metadata RAG : `MetadataFilter` (ET d'égalité), pré-filtrage avant embedding, `as_retriever(k:, filter:)`
 - [x] persistance d'historique : `FileChatHistory` (JSON atomique, fenêtre optionnelle « fichier complet / vue fenêtrée », `PersistenceError`)
+- [x] `MessagesPlaceholder` (historique dans un `ChatPromptTemplate`, `with_history`) et accolades littérales `{{ }}` dans les gabarits
+- [x] robustesse : erreurs de streaming propagées au consommateur (`ChunkChannel`) et levées sur événement `error` SSE, erreurs d'outils renvoyées au modèle (`handle_tool_errors`, `ToolMessage#status`), `RunnableConfig` propagée au streaming et aux agents, `usage` en streaming
+- [x] schémas fidèles à `JSON::Serializable` (`key:`, `ignore`), `items` des tableaux, enums ; splitters à séparateurs conservés (`keep_separator`)
+- [x] client MCP : lecteur unique (resynchronisation après timeout), réponse aux requêtes serveur (`ping`), pagination `nextCursor`
 
 ## Licence
 

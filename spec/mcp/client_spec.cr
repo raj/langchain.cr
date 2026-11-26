@@ -19,6 +19,18 @@ class MockMCPServer
   # - `swallow_tools_list` : ne répond jamais à tools/list (test du timeout).
   property chaotic = false
   property swallow_tools_list = false
+  # - `server_requests` : avant la réponse à tools/list, le serveur émet un
+  #   `ping` portant le MÊME id que la requête en cours, et un `roots/list`
+  #   à id chaîne — le client doit y répondre sans les confondre.
+  # - `delay_first_tools_list` : la 1re réponse à tools/list arrive après
+  #   ce délai (test de resynchronisation après timeout).
+  # - `paginate` : tools/list découpé en deux pages (`nextCursor`).
+  property server_requests = false
+  property delay_first_tools_list : Time::Span? = nil
+  property paginate = false
+  # Réponses du CLIENT aux requêtes serveur.
+  getter client_replies = [] of JSON::Any
+  @tools_list_count = 0
 
   def initialize
     @in_pipe, @client_out = IO.pipe
@@ -50,6 +62,12 @@ class MockMCPServer
     method = req["method"]?.try(&.as_s?)
     @received_methods << method if method
 
+    # Réponse du client à une requête serveur.
+    unless method
+      @client_replies << req
+      return
+    end
+
     # Notification (sans id) : aucune réponse attendue.
     return if method && req["id"]?.nil?
 
@@ -63,7 +81,25 @@ class MockMCPServer
       })
     when "tools/list"
       return if @swallow_tools_list
+      @tools_list_count += 1
+      if (delay = @delay_first_tools_list) && @tools_list_count == 1
+        sleep delay
+      end
       emit_noise if @chaotic
+      if @server_requests
+        emit({"jsonrpc" => "2.0", "id" => id, "method" => "ping"})
+        emit({"jsonrpc" => "2.0", "id" => "r1", "method" => "roots/list"})
+      end
+      if @paginate
+        cursor = req["params"]?.try(&.["cursor"]?).try(&.as_s?)
+        if cursor.nil?
+          reply(id, {"tools"      => [{"name" => "page1_tool", "inputSchema" => {"type" => "object"}}],
+                     "nextCursor" => "p2"})
+        else
+          reply(id, {"tools" => [{"name" => "page2_tool", "inputSchema" => {"type" => "object"}}]})
+        end
+        return
+      end
       reply(id, {
         "tools" => [
           {
@@ -196,6 +232,75 @@ module LangChain::MCP
       end
 
       server.close
+      client.close
+    end
+
+    it "reste synchronisé après un timeout (réponse tardive ignorée, pas avalée)" do
+      # Revue : la fiber de lecture orpheline consommait la ligne suivante —
+      # la réponse de la requête suivante était perdue.
+      server = MockMCPServer.new
+      server.delay_first_tools_list = 150.milliseconds
+      client = server.client(timeout: 100.milliseconds)
+
+      expect_raises(Errors::MCPTimeoutError) { client.list_tools }
+      # La réponse tardive (id expiré) arrive AVANT celle-ci : ignorée.
+      client.call_tool("database_query", JSON.parse(%({"query": "SELECT 2"})))
+        .should eq("Résultat pour : SELECT 2")
+
+      server.close
+      client.close
+    end
+
+    it "répond aux requêtes serveur (ping) sans les confondre avec la réponse attendue" do
+      server = MockMCPServer.new
+      server.server_requests = true
+      client = server.client
+
+      client.list_tools.size.should eq(2) # le ping au même id n'est pas pris pour la réponse
+
+      # les réponses du client sont traitées en asynchrone par le mock
+      50.times { break if server.client_replies.size >= 2; sleep 5.milliseconds }
+      server.client_replies.size.should eq(2)
+      ping, roots = server.client_replies
+      ping["result"].as_h.should be_empty
+      roots["id"].as_s.should eq("r1")
+      roots["error"]["code"].as_i.should eq(-32601)
+
+      server.close
+      client.close
+    end
+
+    it "suit la pagination de tools/list (nextCursor)" do
+      server = MockMCPServer.new
+      server.paginate = true
+      client = server.client
+
+      client.list_tools.map(&.name).should eq(["page1_tool", "page2_tool"])
+
+      server.close
+      client.close
+    end
+
+    it "close débloque une requête en attente au lieu de la laisser pendre" do
+      server = MockMCPServer.new
+      server.swallow_tools_list = true
+      client = server.client(timeout: nil)
+
+      done = Channel(Exception?).new(1)
+      spawn do
+        client.list_tools
+        done.send(nil)
+      rescue ex
+        done.send(ex)
+      end
+      sleep 20.milliseconds
+      server.close # le serveur s'arrête : EOF côté client
+      select
+      when error = done.receive
+        error.should be_a(Errors::MCPError)
+      when timeout(1.second)
+        fail "requête toujours bloquée après la fermeture"
+      end
       client.close
     end
 

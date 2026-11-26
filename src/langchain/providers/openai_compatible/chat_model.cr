@@ -10,15 +10,25 @@ module LangChain::Providers
   #   base_url: "https://openrouter.ai/api/v1",
   #   api_key: ENV["OPENROUTER_API_KEY"])
   # ```
+  #
+  # `temperature` (comme `max_tokens`, `top_p`, `stop`) n'est envoyé que
+  # s'il est défini : les modèles de raisonnement (OpenAI o-series, gpt-5)
+  # rejettent toute température ≠ défaut — `nil` laisse le défaut de l'API.
+  #
+  # `stream_usage` (défaut `true`) demande la consommation de tokens en fin
+  # de flux (`stream_options.include_usage`) : l'`AIMessage` retourné par
+  # `stream` porte alors `usage`. À désactiver pour un endpoint compatible
+  # qui refuserait `stream_options`.
   class OpenAICompatibleChatModel < Core::BaseChatModel
     property model : String
-    property temperature : Float64
+    property temperature : Float64?
     property max_tokens : Int32?
     property top_p : Float64?
     property stop : Array(String)?
     property bound_tools : Array(Core::Tool)?
     property tool_choice : Core::ToolChoice?
     property response_format : Core::ResponseFormat?
+    property stream_usage : Bool
 
     getter base_url : String
     getter client : OpenAICompatible::Client
@@ -30,12 +40,13 @@ module LangChain::Providers
       @model : String,
       @api_key : String = ENV.fetch("OPENAI_API_KEY", ""),
       @base_url : String = "https://api.openai.com/v1",
-      @temperature : Float64 = 0.7,
+      @temperature : Float64? = nil,
       @max_tokens : Int32? = nil,
       @top_p : Float64? = nil,
       @stop : Array(String)? = nil,
       @timeout : Time::Span = 120.seconds,
       @max_retries : Int32 = 3,
+      @stream_usage : Bool = true,
     )
       @client = OpenAICompatible::Client.new(
         URI.parse(@base_url), @api_key,
@@ -79,15 +90,25 @@ module LangChain::Providers
     # Les `id`/`name` n'arrivent que sur le premier fragment de chaque appel
     # d'outil ; les arguments sont concaténés fragment par fragment.
 
-    def stream(messages : Array(Core::Message), &block : Core::AIMessageChunk ->) : Core::AIMessage
+    def stream(messages : Array(Core::Message), config : Core::RunnableConfig? = nil,
+               &block : Core::AIMessageChunk ->) : Core::AIMessage
       payload = build_payload(messages, stream: true)
       full_content = String::Builder.new
       tool_acc = StreamingToolCallAccumulator.new
+      usage = nil
 
-      @client.post_stream("/chat/completions", payload.to_json) do |response|
+      @client.post_stream("/chat/completions", payload.to_json,
+        timeout: config.try(&.timeout)) do |response|
         SSEReader.each_event(response.body_io) do |event_json|
           event = JSON.parse(event_json)
-          delta = event["choices"]?.try(&.[0]?).try(&.["delta"]?)
+          # Erreur signalée en cours de flux : jamais de réponse tronquée
+          # présentée comme un succès.
+          StreamErrors.raise_if_error!(event)
+          # `include_usage` : dernier événement, `choices` vide.
+          if raw_usage = event["usage"]?
+            usage = parse_usage(raw_usage) if raw_usage.as_h?
+          end
+          delta = event["choices"]?.try(&.as_a?).try(&.first?).try(&.["delta"]?)
           next unless delta
 
           if text = delta["content"]?.try(&.as_s?)
@@ -119,7 +140,14 @@ module LangChain::Providers
       end
 
       tool_calls = tool_acc.to_tool_calls
-      Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls)
+      Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls, usage)
+    end
+
+    # Clé du plafond de tokens générés. Les endpoints compatibles attendent
+    # `max_tokens` ; `OpenAIChatModel` surcharge en `max_completion_tokens`
+    # (`max_tokens` est déprécié et refusé par les modèles de raisonnement).
+    protected def max_tokens_key : String
+      "max_tokens"
     end
 
     # --- Construction du payload ---
@@ -127,13 +155,18 @@ module LangChain::Providers
     private def build_payload(messages : Array(Core::Message), stream : Bool) : Hash(String, JSON::Any)
       payload = Hash(String, JSON::Any).new
       payload["model"] = JSON::Any.new(@model)
-      payload["temperature"] = JSON::Any.new(@temperature)
       payload["stream"] = JSON::Any.new(stream)
+      if stream && @stream_usage
+        payload["stream_options"] = JSON::Any.new({"include_usage" => JSON::Any.new(true)})
+      end
+      if temperature = @temperature
+        payload["temperature"] = JSON::Any.new(temperature)
+      end
       payload["messages"] = JSON::Any.new(messages.map { |m| serialize_message(m) })
       # Garde via variable locale : `... if @ivar` seul ne rétrécit pas le
       # type nilable dans l'expression (constaté à la compilation).
       if max_tokens = @max_tokens
-        payload["max_tokens"] = JSON::Any.new(max_tokens)
+        payload[max_tokens_key] = JSON::Any.new(max_tokens)
       end
       if top_p = @top_p
         payload["top_p"] = JSON::Any.new(top_p)
@@ -236,20 +269,27 @@ module LangChain::Providers
       end
       content = message["content"]?.try(&.as_s?) || ""
       tool_calls = message["tool_calls"]?.try(&.as_a?).try &.map do |tc|
+        id = tc["id"]?.try(&.as_s?)
+        name = tc["function"]?.try(&.["name"]?).try(&.as_s?)
+        unless id && name
+          raise Errors::MalformedResponseError.new("tool_call sans id ou function.name", body)
+        end
         Core::ToolCall.new(
-          id: tc["id"].as_s,
-          name: tc["function"]["name"].as_s,
+          id: id,
+          name: name,
           arguments: tc["function"]["arguments"]?.try(&.as_s?) || "{}"
         )
       end
-      usage = data["usage"]?.try do |u|
-        Core::TokenUsage.new(
-          prompt_tokens: u["prompt_tokens"]?.try(&.as_i) || 0,
-          completion_tokens: u["completion_tokens"]?.try(&.as_i) || 0,
-          total_tokens: u["total_tokens"]?.try(&.as_i) || 0
-        )
-      end
+      usage = data["usage"]?.try { |u| parse_usage(u) if u.as_h? }
       Core::AIMessage.new(content, tool_calls, usage)
+    end
+
+    private def parse_usage(raw : JSON::Any) : Core::TokenUsage
+      Core::TokenUsage.new(
+        prompt_tokens: raw["prompt_tokens"]?.try(&.as_i?) || 0,
+        completion_tokens: raw["completion_tokens"]?.try(&.as_i?) || 0,
+        total_tokens: raw["total_tokens"]?.try(&.as_i?) || 0
+      )
     end
   end
 end

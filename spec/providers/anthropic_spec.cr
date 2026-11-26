@@ -287,6 +287,45 @@ module LangChain::Providers
       server.close
     end
 
+    it "stream : lève l'événement error en cours de flux (overloaded_error → 529)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
+                                                 "delta" => {"type" => "text_delta", "text" => "Il fait "}})
+        context.response << anthropic_sse_event({"type"  => "error",
+                                                 "error" => {"type" => "overloaded_error", "message" => "Overloaded"}})
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      received = [] of String
+      error = expect_raises(Errors::APIError, /overloaded_error.*Overloaded/) do
+        model.stream([Core::HumanMessage.new("x")] of Core::Message) { |c| received << c.content }
+      end
+      error.status_code.should eq(529)
+      received.should eq(["Il fait "]) # deltas livrés avant l'erreur
+      server.close
+    end
+
+    it "stream : restitue l'usage (message_start + message_delta)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << anthropic_sse_event({"type"    => "message_start",
+                                                 "message" => {"usage" => {"input_tokens" => 12, "output_tokens" => 1}}})
+        context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
+                                                 "delta" => {"type" => "text_delta", "text" => "ok"}})
+        context.response << anthropic_sse_event({"type" => "message_delta", "delta" => {"stop_reason" => "end_turn"},
+                                                 "usage" => {"output_tokens" => 6}})
+        context.response << anthropic_sse_event({"type" => "message_stop"})
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      usage = model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }.usage.not_nil!
+      usage.prompt_tokens.should eq(12)
+      usage.completion_tokens.should eq(6)
+      usage.total_tokens.should eq(18)
+      server.close
+    end
+
     it "lève AuthenticationError sur 401" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 401

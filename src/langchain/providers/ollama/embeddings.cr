@@ -12,13 +12,17 @@ module LangChain::Providers
       api_key : String = "ollama",
       dimensions : Int32? = nil,
       timeout : Time::Span = 120.seconds,
+      max_retries : Int32 = 3,
+      batch_size : Int32 = DEFAULT_BATCH_SIZE,
     )
       super(
         model: model,
         api_key: api_key,
         base_url: base_url,
         dimensions: dimensions,
-        timeout: timeout
+        timeout: timeout,
+        max_retries: max_retries,
+        batch_size: batch_size
       )
     end
   end

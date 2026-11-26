@@ -1,6 +1,10 @@
 module LangChain::Core
   # Template de prompt avec variables `{nom_variable}`.
   #
+  # Accolades littérales : `{{` et `}}` (comme les f-strings de LangChain.py)
+  # — `"Réponds en JSON : {{\"ville\": \"{ville}\"}}"` produit
+  # `Réponds en JSON : {"ville": "Paris"}` et n'a que `ville` pour variable.
+  #
   # Le contrat LCEL expose `PromptValue` en sortie (et non `StringPromptValue`)
   # pour que `template | model` compile — les générics Crystal étant invariants
   # (cf. implementation.md §2.2/§2.3). Le retour covariant `StringPromptValue`
@@ -9,6 +13,9 @@ module LangChain::Core
     include Runnable(Hash(String, String), PromptValue)
 
     VAR_PATTERN = /\{([a-zA-Z0-9_]+)\}/
+    # Une passe unique reconnaît, de gauche à droite : `{{`, `}}` (échappements)
+    # ou `{var}` — `{{var}}` est donc le texte littéral `{var}`.
+    TOKEN_PATTERN = /\{\{|\}\}|\{([a-zA-Z0-9_]+)\}/
 
     getter template : String
     getter input_variables : Set(String)
@@ -26,8 +33,12 @@ module LangChain::Core
     # l'interprétation des séquences `\1`.
     def format(values : Hash(String, String)) : String
       validate_inputs!(values)
-      @template.gsub(VAR_PATTERN) do
-        values.fetch($~[1], $~[0])
+      @template.gsub(TOKEN_PATTERN) do |token|
+        case token
+        when "{{" then "{"
+        when "}}" then "}"
+        else           values.fetch($~[1], token)
+        end
       end
     end
 
@@ -37,8 +48,10 @@ module LangChain::Core
 
     private def extract_variables(text : String) : Set(String)
       vars = Set(String).new
-      text.scan(VAR_PATTERN) do |match|
-        vars << match[1]
+      text.scan(TOKEN_PATTERN) do |match|
+        if name = match[1]?
+          vars << name
+        end
       end
       vars
     end

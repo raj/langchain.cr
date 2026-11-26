@@ -28,3 +28,43 @@ module LangChain::Providers
     end
   end
 end
+
+module LangChain::Providers
+  # Erreur signalée DANS un flux SSE au statut HTTP 200 (le statut est déjà
+  # parti quand l'incident survient) : Anthropic émet un événement
+  # `{"type":"error","error":{"type":"overloaded_error",...}}`, OpenAI et
+  # compatibles un payload `{"error":{"message":...,"type":...}}`. Ignorer
+  # ces événements livrerait une réponse TRONQUÉE comme un succès — on lève
+  # l'erreur typée correspondante (statut HTTP équivalent du type).
+  module StreamErrors
+    # Type d'erreur fournisseur → statut HTTP équivalent.
+    STATUS_BY_TYPE = {
+      "invalid_request_error" => 400,
+      "authentication_error"  => 401,
+      "permission_error"      => 403,
+      "not_found_error"       => 404,
+      "request_too_large"     => 413,
+      "rate_limit_error"      => 429,
+      "rate_limit_exceeded"   => 429,
+      "insufficient_quota"    => 429,
+      "api_error"             => 500,
+      "server_error"          => 500,
+      "overloaded_error"      => 529,
+    }
+
+    # Lève l'erreur typée si `event` porte une erreur (objet `error`).
+    def self.raise_if_error!(event : JSON::Any) : Nil
+      return unless error = event["error"]?
+      details = error.as_h? || return
+      type = details["type"]?.try(&.as_s?) || details["code"]?.try(&.as_s?)
+      message = details["message"]?.try(&.as_s?) || error.to_json
+      status = type.try { |t| STATUS_BY_TYPE[t]? } || 500
+      text = "Erreur en cours de flux#{type ? " (#{type})" : ""} : #{message}"
+      case status
+      when 401, 403 then raise Errors::AuthenticationError.new(status, text)
+      when 429      then raise Errors::RateLimitError.new(status, text)
+      else               raise Errors::APIError.new(status, text)
+      end
+    end
+  end
+end

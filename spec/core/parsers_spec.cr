@@ -48,6 +48,17 @@ describe LangChain::Core::JsonOutputParser do
     list_parser.parse(%(Prévisions : [1, 2, 3] fin)).should eq([1, 2, 3])
   end
 
+  it "parse un tableau d'OBJETS (la structure ouverte en premier l'emporte)" do
+    # Revue : la branche objet passait en premier → `{...},{...}` invalide.
+    list_parser = LangChain::Core::JsonOutputParser(Array(Hash(String, Int32))).new
+    list_parser.parse(%([{"a": 1}, {"a": 2}])).should eq([{"a" => 1}, {"a" => 2}])
+    list_parser.parse(%(Voici : [{"a": 1}] ok)).should eq([{"a" => 1}])
+  end
+
+  it "garde l'objet quand un tableau apparaît à l'intérieur" do
+    LangChain::Core::JsonSanitizer.extract(%(Réponse : {"l": [1, 2]} fin)).should eq(%({"l": [1, 2]}))
+  end
+
   it "se compose en fin de chaîne LCEL" do
     # Le modèle factice renvoie le texte du prompt tel quel : on y injecte du JSON.
     prompt = LangChain::Core::PromptTemplate.from_template("{json}")
