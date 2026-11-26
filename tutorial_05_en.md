@@ -119,7 +119,10 @@ memory = LangChain::Memory::FileChatHistory.new("conversation.json")
 memory = LangChain::Memory::FileChatHistory.new("conversation.json", window: 20)
 ```
 
-The file keeps the full history (source of truth); a corrupted file raises
+The file keeps the full history (source of truth); `add_messages` and
+`from_json` (importing a conversation) are written in ONE atomic rewrite —
+a failure leaves the previous history intact; `messages` returns a copy. A
+corrupted file raises
 an explicit `Errors::PersistenceError` — no silent loss.
 
 ### Forcing the calling behavior (`tool_choice`)
@@ -211,6 +214,12 @@ agent = LangChain::Agents::ToolCallingAgent.new(
   history: memory,
 )
 ```
+
+The run's `RunnableConfig` is exposed to middlewares through `state.config`
+(`tags`, `metadata` for tracing) and forwarded to every model call
+(`timeout`): `agent.run("...", config: config)`,
+`agent.run_stream("...", config: config) { ... }`, or
+`executor.invoke("...", config)` in LCEL.
 
 ## 6. The agent as an LCEL chain
 

@@ -114,18 +114,22 @@ resultats = chain.batch(
 
 L'ordre des résultats suit l'ordre des entrées ; si un appel échoue, la
 première exception (par index) est levée à l'issue du lot — sans jamais
-bloquer ni tuer les autres appels.
+bloquer ni tuer les autres appels. `max_concurrency` doit valoir au moins 1
+(`ArgumentError` sinon).
 
 ## 5. Pour aller plus loin
 
 - Les configs (`tags`, `metadata`, `max_concurrency`, `timeout`) se propagent
-  le long de la chaîne via le second argument d'`invoke`.
+  le long de la chaîne via le second argument d'`invoke` — jusqu'au
+  streaming des modèles et aux agents (`AgentExecutor`).
 - Les chaînes se **streament** aussi : `chain.stream(input) { |token| ... }`
   livre les deltas du modèle au fil de l'eau quand la chaîne s'y prête
   (cf. tutoriel 2, §6).
 - **Tracez une exécution** : passez des callbacks dans la config —
   `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
-  — chaque stade (modèle inclus) émet des événements Start/End/Error.
+  — chaque stade (modèle inclus) émet des événements Start/End/Error. Sans
+  callbacks, le traçage ne coûte rien (les représentations des entrées et
+  sorties ne sont calculées que s'il y a un consommateur).
 - Essayez d'inverser deux maillons : `model | prompt` ne compile pas — c'est
   exactement le garde-fou recherché.
 

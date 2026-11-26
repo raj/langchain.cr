@@ -44,13 +44,19 @@ Generated schema mapping rules:
 | `Int32` | `integer` | yes |
 | `Float64` | `number` | yes |
 | `Bool` | `boolean` | yes |
-| `Array(...)` | `array` | yes |
+| `Array(T)` | `array` + `items` (schema of `T`, recursive) | yes |
+| enum (non-`@[Flags]`) | `string` + `enum` (snake_case names) | yes |
 | `Int32?` (nilable) | base type | no |
 | `limit : Int32 = 5` (default) | base type | no |
 | nested struct including `WithJsonSchema` | recursive `object` | — |
+| `Hash(...)`, unions, others | free-form schema | — |
 
 Descriptions go through the standard
-`@[JSON::Field(description: "...")]` annotation — they steer the model.
+`@[JSON::Field(description: "...")]` annotation — they steer the model. The
+schema stays faithful to `JSON::Serializable`: the property uses the JSON
+key (`@[JSON::Field(key: "userName")]` → `userName`), and
+`ignore: true` / `ignore_deserialize: true` fields (never read by
+`from_json`) are left out.
 
 ```crystal
 CharacterProfile.json_schema.to_pretty_json
@@ -75,8 +81,9 @@ What happens under the hood:
 
 1. a system message demands a **strictly JSON** response;
 2. the model answers (possibly wrapped in text or ` ```json ` fences);
-3. `sanitize` strips Markdown fences and isolates the first complete JSON
-   object;
+3. `sanitize` strips Markdown fences and isolates the JSON fragment — the
+   structure opened first (`{` or `[`) wins: an array of objects stays an
+   array;
 4. `CharacterProfile.from_json` instantiates the struct — if the response is
    non-conforming, an `Errors::OutputParserError` is raised (catch it, or let
    a caller retry).

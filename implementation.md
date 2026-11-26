@@ -562,6 +562,8 @@ end
 > **Vérifié**. Deux correctifs de revue :
 > 1. **`Output` = `PromptValue`** (le type abstrait) et non `StringPromptValue` — les générics Crystal étant invariants, `prompt | model` ne compilerait pas si le modèle attendait `StringPromptValue` précisément. Le retour covariant `StringPromptValue` de `invoke` reste autorisé.
 > 2. **Substitution en passe unique** — les `gsub` séquentiels par variable permettaient l'injection (`{"a" => "{b}"}` re-substitué par la valeur de `b`). La forme bloc neutralise aussi l'interprétation des séquences `\1`.
+>
+> **Mis à jour (revue 2026-11)** : la passe unique reconnaît aussi les échappements `{{` / `}}` (accolades littérales, comme les f-strings Python) via `TOKEN_PATTERN = /\{\{|\}\}|\{([a-zA-Z0-9_]+)\}/` — `{{var}}` est le texte `{var}`, pas une variable.
 ```crystal
 module LangChain::Core
   class PromptTemplate
@@ -613,6 +615,8 @@ end
 
 #### Fichier : `src/langchain/core/prompts/chat_prompt_template.cr`
 > **Vérifié** (même correctif de typage que `PromptTemplate` : `Output` = `PromptValue`). Le rôle `Tool` lève désormais explicitement au lieu d'être silencieusement rendu en `HumanMessage`.
+>
+> **Mis à jour (revue 2026-11)** : les entrées sont `Array(MessageTemplate | MessagesPlaceholder)` (`getter entries` ; `message_templates` en est la vue filtrée). Un `MessagesPlaceholder("history", optional:)` insère une liste de messages, fournie à `format_messages(values, {"history" => msgs})` ou liée par `with_messages(name) { ... }` / `with_history(name, memory)` (relue à chaque rendu — l'entrée LCEL reste `Hash(String, String)`). Les gabarits sont pré-compilés à la construction.
 ```crystal
 module LangChain::Core
   class ChatPromptTemplate
@@ -674,19 +678,22 @@ module LangChain::Core
       invoke(ChatPromptValue.new(input).as(PromptValue), config)
     end
 
-    # Streaming par bloc (itérateur avec yield)
-    abstract def stream(messages : Array(Message), &block : AIMessageChunk ->) : AIMessage
+    # Streaming par bloc (itérateur avec yield). `config.timeout` s'applique
+    # au flux ; l'AIMessage final porte `usage` si le fournisseur le rapporte.
+    abstract def stream(messages : Array(Message), config : RunnableConfig? = nil,
+                        &block : AIMessageChunk ->) : AIMessage
 
     # Streaming via Channel Crystal (CSP). `ChunkChannel` (sous-classe de
     # `Channel(AIMessageChunk)`) porte l'erreur du producteur : les fragments
     # émis sont livrés, puis `receive?` RELANCE l'exception d'origine en fin
     # de flux (jamais avalée, jamais relancée dans la fiber). Même transport
     # pour le protocole delta de `Chain#stream`.
-    def stream_channel(messages : Array(Message)) : Channel(AIMessageChunk)
+    def stream_channel(messages : Array(Message),
+                       config : RunnableConfig? = nil) : Channel(AIMessageChunk)
       channel = ChunkChannel.new(STREAM_CHANNEL_BUFFER)
       spawn do
         begin
-          stream(messages) { |chunk| channel.send(chunk) }
+          stream(messages, config) { |chunk| channel.send(chunk) }
           channel.close
         rescue Channel::ClosedError
           # consommateur parti
@@ -785,18 +792,18 @@ module LangChain::Providers
     property api_key : String
     property base_url : String
     property model : String
-    property temperature : Float64
+    property temperature : Float64? # envoyé seulement si défini (modèles de raisonnement)
     property max_tokens : Int32?
     property top_p : Float64?
     property stop : Array(String)?
-    property max_retries : Int32 = 3
+    property max_retries : Int32 = 3 # NOUVELLES tentatives : 3 → 4 requêtes au plus
     property bound_tools : Array(Core::Tool)?
 
     def initialize(
       @model : String,
       @api_key : String = ENV.fetch("OPENAI_API_KEY", ""),
       @base_url : String = "https://api.openai.com/v1",
-      @temperature : Float64 = 0.7,
+      @temperature : Float64? = nil,
       @max_tokens : Int32? = nil,
       @top_p : Float64? = nil,
       @stop : Array(String)? = nil
@@ -824,7 +831,10 @@ module LangChain::Providers
     end
 
     # --- Streaming : texte ET tool_calls (fusion par index) ---
-    def stream(messages : Array(Core::Message), &block : Core::AIMessageChunk ->) : Core::AIMessage
+    # (implémentation actuelle : timeout de `config`, `StreamErrors` sur les
+    # payloads `{"error": ...}`, usage via `stream_options.include_usage`)
+    def stream(messages : Array(Core::Message), config : Core::RunnableConfig? = nil,
+               &block : Core::AIMessageChunk ->) : Core::AIMessage
       payload = build_payload(messages, stream: true)
       full_content = String::Builder.new
       tool_ids = Hash(Int32, String).new
@@ -891,8 +901,9 @@ module LangChain::Providers
       end
     end
 
-    # Backoff exponentiel + jitter ; respecte l'en-tête Retry-After (429).
-    # Après `max_retries` tentatives, `handle_errors!` lève l'erreur typée.
+    # Backoff exponentiel + jitter ; respecte l'en-tête Retry-After (429),
+    # plafonné à `max_retry_delay` (30 s). Après `max_retries` NOUVELLES
+    # tentatives, `handle_errors!` lève l'erreur typée.
     private def with_retries(&block : -> HTTP::Client::Response) : HTTP::Client::Response
       attempt = 0
       base_delay = 0.5_f64
@@ -900,10 +911,10 @@ module LangChain::Providers
         response = block.call
         return response unless RETRYABLE_STATUSES.includes?(response.status_code)
         attempt += 1
-        handle_errors!(response) if attempt >= @max_retries
+        handle_errors!(response) if attempt > @max_retries
         retry_after = response.headers["Retry-After"]?.try(&.to_f?)
         delay = retry_after || base_delay * (2 ** (attempt - 1)) + rand(0.0..0.25)
-        sleep(delay.seconds)
+        sleep({delay.seconds, 30.seconds}.min)
       end
     end
 
@@ -917,13 +928,17 @@ module LangChain::Providers
     private def build_payload(messages : Array(Core::Message), stream : Bool) : Hash(String, JSON::Any)
       payload = Hash(String, JSON::Any).new
       payload["model"] = JSON::Any.new(@model)
-      payload["temperature"] = JSON::Any.new(@temperature)
       payload["stream"] = JSON::Any.new(stream)
       payload["messages"] = JSON::Any.new(messages.map { |m| serialize_message(m) })
+      if temperature = @temperature
+        payload["temperature"] = JSON::Any.new(temperature)
+      end
       # Garde via variable locale : `... if @ivar` seul ne rétrécit pas le type
       # nilable dans l'expression (constaté à la compilation lors de la revue).
       if max_tokens = @max_tokens
-        payload["max_tokens"] = JSON::Any.new(max_tokens)
+        # `max_tokens_key` : "max_tokens" (compatibles) ou
+        # "max_completion_tokens" (OpenAIChatModel)
+        payload[max_tokens_key] = JSON::Any.new(max_tokens)
       end
       if top_p = @top_p
         payload["top_p"] = JSON::Any.new(top_p)
@@ -1112,6 +1127,8 @@ module LangChain::Core
   end
 end
 ```
+
+> **Mis à jour (revue 2026-11)** : l'assainissement vit dans `Core::JsonSanitizer` (partagé avec `JsonOutputParser`) et retient la structure ouverte EN PREMIER (`{` ou `[`) — un tableau d'objets `[{...}, {...}]` n'est plus tronqué en `{...},{...}`. En mode natif, les messages initiaux sont une copie (`to_messages.dup`) : la boucle de réparation ne modifie plus le prompt de l'appelant.
 > **Fait** : `StructuredOutputRunnable(T).new(model, native: true)` délègue
 > la contrainte à l'API via `with_response_format(ResponseFormat.for(T))`
 > (OpenAI `json_schema`, Anthropic `output_config`) — prompt système
@@ -1200,6 +1217,8 @@ module LangChain::RAG
   end
 end
 ```
+
+> **Mis à jour (revue 2026-11)** : `TextSplitter#keep_separator?` (défaut `true` pour `RecursiveCharacterTextSplitter` / `MarkdownTextSplitter`, `false` pour `CharacterTextSplitter`, comme LangChain.py) rattache le séparateur au segment suivant — un chunk Markdown commençant à un titre garde son `# ` ; la refusion se fait alors sans séparateur additionnel. `split_documents` dérive un id unique par chunk (`"<id>:<rang>"`) au lieu de dupliquer l'id du document.
 
 #### Fichier : `src/langchain/rag/vector_stores/in_memory_vector_store.cr`
 Magasin vectoriel in-memory utilisant la similarité cosinus native :
@@ -1396,6 +1415,8 @@ module LangChain::MCP
 end
 ```
 
+> **Implémenté** (`src/langchain/mcp/client.cr`, stdio) : handshake `initialize` → `notifications/initialized` ; appariement des réponses par `id` ; fiber de lecture UNIQUE alimentant un canal (après un `MCPTimeoutError`, la réponse tardive est ignorée — le client reste synchronisé) ; requêtes initiées par le serveur répondues (`ping` → `{}`, autres → `-32601`), jamais confondues avec la réponse attendue ; pagination `nextCursor` dans `list_tools` ; texte des résultats `isError` ; `close` sans verrou (débloque une requête en attente) puis `terminate` + `wait` du processus fils.
+
 ---
 
 ### 2.11 Mémoire de Conversation (Chat History)
@@ -1407,6 +1428,10 @@ end
 > derniers), `Errors::PersistenceError` sur fichier corrompu/illisible.
 > Non-objectifs : SQLite/Redis (shards compagnons sur ce pattern),
 > multi-sessions, JSONL append.
+> **Mis à jour (revue 2026-11)** : `FileChatHistory` surcharge `add_messages`
+> et `from_json` (UNE réécriture atomique ; échec → historique précédent
+> intact, au lieu du `clear` + N `add_message` du contrat de base) ;
+> `messages` retourne une copie lue sous verrou.
 
 Module présent dans l'arborescence depuis la v1.0 du plan mais sans spécification ni livrable — la revue l'a réintégré au périmètre (Sprint 4). La persistance s'appuie sur la fabrique polymorphe `Message.parse` / `Array(Message).from_json` (§2.1).
 
@@ -1657,13 +1682,15 @@ end
 | Module | Fichier Spec | Scénarios Clés à Valider |
 |---|---|---|
 | **Messages** | `spec/core/messages_spec.cr` | Rôles, sérialisation JSON (nilables omis), instanciation `AIMessageChunk`, fusion de chunks (`+`), égalité structurelle, **round-trip polymorphe** (`Message.parse`, `Array(Message).from_json`). |
-| **Prompts** | `spec/core/prompts_spec.cr` | Extraction de `{vars}`, levée d'exception sur variable manquante, rendu multi-rôles, **absence de ré-injection** (valeur contenant `{autre_var}`), rôle `Tool` rejeté explicitement. |
-| **LCEL** | `spec/core/runnables_spec.cr` | Composition `a \| b \| c` (contrat `PromptValue`), propagation des configs, `batch` **borné** (`max_concurrency` respecté), ordre préservé, **exception propagée à l'appelant sans blocage**. |
+| **Prompts** | `spec/core/prompts_spec.cr` | Extraction de `{vars}`, levée d'exception sur variable manquante, rendu multi-rôles, **absence de ré-injection** (valeur contenant `{autre_var}`), rôle `Tool` rejeté explicitement, échappements `{{ }}`, `MessagesPlaceholder` (fourni, lié par `with_history`, optionnel, copie non liée). |
+| **LCEL** | `spec/core/runnables_spec.cr` | Composition `a \| b \| c` (contrat `PromptValue`), propagation des configs, `batch` **borné** (`max_concurrency` respecté, `< 1` rejeté), ordre préservé, **exception propagée à l'appelant sans blocage**, erreurs de flux relancées chez le consommateur (`ChunkChannel`), traçage paresseux (`callbacks_spec`). |
 | **SSE Reader** | `spec/providers/sse_reader_spec.cr` | Découpage des lignes, gestion de `data: [DONE]`, tolérance aux lignes vides. |
-| **Fournisseurs** | `spec/providers/openai_spec.cr` | Stub HTTP local, parsing de réponse réussie (contenu + `tool_calls` + `usage`), erreurs typées 401/429, **retry avec `Retry-After`**, **streaming des tool-calls fusionnés**, réutilisation keep-alive du pool. |
-| **Tools** | `spec/core/tools_spec.cr` | Validité du schéma JSON OpenAPI généré, mapping des paramètres JSON, exécution. |
-| **Splitters** | `spec/rag/text_splitters_spec.cr` | Découpage récursif avec préservation de l'overlap, non-dépassement de `chunk_size`. |
+| **Fournisseurs** | `spec/providers/*_spec.cr` | Stub HTTP local, parsing de réponse réussie (contenu + `tool_calls` + `usage`), erreurs typées 401/429, **retry avec `Retry-After`** (plafonné), **streaming des tool-calls fusionnés**, usage et timeout en streaming, événements SSE `error`, `temperature`/`max_completion_tokens`, `is_error` Anthropic, embeddings défensifs, réutilisation keep-alive du pool. |
+| **Tools** | `spec/core/tools_spec.cr` | Validité du schéma JSON généré (clé `JSON::Field(key:)`, `ignore`, `items`, enums, mode strict), mapping des paramètres JSON, exécution, erreurs internes à l'outil non imputées aux arguments. |
+| **Splitters** | `spec/rag/text_splitters_spec.cr` | Découpage récursif avec préservation de l'overlap, non-dépassement de `chunk_size`, `keep_separator` (titres Markdown), ids de chunks uniques. |
 | **Vector Store** | `spec/rag/in_memory_vector_store_spec.cr` | Vecteurs orthogonaux (score 0.0), identiques (score 1.0), tri par score descendant. |
 | **Retriever** | `spec/rag/vector_retriever_spec.cr` | Composition LCEL `retriever \| lambda`, retour des `k` documents les plus pertinents. |
-| **Agent** | `spec/agents/tool_calling_agent_spec.cr` | Boucle multi-tours, capture des `tool_calls`, injection des `ToolMessage`, arrêt sur réponse finale, `max_iterations`. |
+| **Agent** | `spec/agents/tool_calling_agent_spec.cr` | Boucle multi-tours, capture des `tool_calls`, injection des `ToolMessage`, arrêt sur réponse finale, `max_iterations`, `handle_tool_errors` (erreurs renvoyées au modèle, pannes d'infra propagées), `tool_choice` limité au 1er tour, propagation de `RunnableConfig`. |
 | **Memory** | `spec/memory/chat_history_spec.cr` | Ajout de messages, fenêtrage glissant (`k`), `clear`, round-trip JSON via fabrique polymorphe, continuité de conversation sur 2 tours. |
+| **Persistance** | `spec/memory/file_chat_history_spec.cr` | Écriture atomique, rechargement, fenêtre, `PersistenceError`, `add_messages`/`from_json` en une écriture (rollback sur échec), `messages` copie. |
+| **MCP** | `spec/mcp/client_spec.cr` | Handshake, appariement par `id`, timeout puis resynchronisation, requêtes serveur (`ping`, `-32601`), pagination `nextCursor`, `isError`, `close` débloquant. |

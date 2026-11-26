@@ -114,18 +114,22 @@ results = chain.batch(
 
 Results keep input order; if one call fails, the first exception (by index)
 is raised once the whole batch completes — without ever blocking or killing
-the other calls.
+the other calls. `max_concurrency` must be at least 1 (`ArgumentError`
+otherwise).
 
 ## 5. Going further
 
 - Configs (`tags`, `metadata`, `max_concurrency`, `timeout`) propagate along
-  the chain via `invoke`'s second argument.
+  the chain via `invoke`'s second argument — down to model streaming and
+  agents (`AgentExecutor`).
 - Chains can be **streamed** too: `chain.stream(input) { |token| ... }`
   delivers the model's deltas as they arrive when the chain allows it
   (see tutorial 2, §6).
 - **Trace an execution**: pass callbacks in the config —
   `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
-  — every stage (model included) emits Start/End/Error events.
+  — every stage (model included) emits Start/End/Error events. Without
+  callbacks, tracing costs nothing (input/output representations are only
+  computed when there is a consumer).
 - Try swapping two links: `model | prompt` does not compile — exactly the
   safety net you want.
 

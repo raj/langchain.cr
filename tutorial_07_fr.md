@@ -58,7 +58,10 @@ store = LangChain::RAG::InMemoryVectorStore.from_documents(docs, embeddings)
 
 Tout modèle d'embeddings implémente `RAG::BaseEmbeddings` —
 `OllamaEmbeddings` en local, `OpenAICompatibleEmbeddings` en distant, ou un
-modèle maison pour les tests :
+modèle maison pour les tests. Les fournisseurs intégrés découpent les grandes
+listes en lots (`batch_size:`, 128 par défaut), acceptent `max_retries:`, et
+lèvent `Errors::MalformedResponseError` sur une réponse inattendue (proxy,
+nombre de vecteurs incohérent) :
 
 ```crystal
 class SimpleEmbeddings < LangChain::RAG::BaseEmbeddings

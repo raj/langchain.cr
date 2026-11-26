@@ -365,7 +365,8 @@ langchain.cr/
 En Python, `httpx` gère le streaming avec des générateurs asynchrones complexes. En Crystal, la stdlib `HTTP::Client` permet de consommer le corps de réponse sous forme d'un flux continu ligne à ligne :
 
 ```crystal
-def stream(messages : Array(Message), &block : AIMessageChunk ->) : AIMessage
+def stream(messages : Array(Message), config : RunnableConfig? = nil,
+           &block : AIMessageChunk ->) : AIMessage
   payload = build_chat_payload(messages, stream: true)
   full_content = String::Builder.new
   tool_calls_accumulator = Array(ToolCall).new

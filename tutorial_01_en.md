@@ -34,7 +34,15 @@ model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: api_ke
 
 `OpenAIChatModel` is an `OpenAICompatibleChatModel` preconfigured for
 `https://api.openai.com/v1`. Under the hood: a keep-alive connection pool,
-automatic retries on 429/5xx errors and typed error classes.
+automatic retries on 429/5xx errors (`max_retries: 3` = up to 3 new
+attempts, i.e. 4 requests; `Retry-After` honored but capped at 30 s) and
+typed error classes.
+
+`temperature`, `max_tokens`, `top_p` and `stop` are only sent when you set
+them — otherwise the provider default applies (o-series / gpt-5 reasoning
+models reject a forced temperature). `OpenAIChatModel` sends `max_tokens`
+under the `max_completion_tokens` key OpenAI expects; compatible endpoints
+(Ollama, vLLM, Groq...) keep `max_tokens`.
 
 ### Build the conversation
 
