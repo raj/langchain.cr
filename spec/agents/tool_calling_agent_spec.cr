@@ -59,6 +59,12 @@ class ScriptedStreamAgentModel < LangChain::Core::BaseChatModel
   end
 end
 
+# ToolMessages de la conversation transmise au modèle (NB : `calls` référence
+# le tableau d'état de l'agent — on lit la conversation finale).
+def tool_messages(model : ScriptedChatModel) : Array(LangChain::Core::ToolMessage)
+  model.calls.last.compact_map(&.as?(LangChain::Core::ToolMessage))
+end
+
 module LangChain::Agents
   describe ToolCallingAgent do
     it "résout un problème multi-étapes impliquant 2 outils successifs sans intervention humaine" do
@@ -355,6 +361,151 @@ module LangChain::Agents
         answer.has_tool_calls?.should be_false
         # invoke et stream consomment la même séquence : 2 tours au total
         model.calls.size.should eq(2)
+      end
+    end
+
+    describe "erreurs d'outils (handle_tool_errors)" do
+      # Revue : une ToolExecutionError interrompait tout le run — le
+      # modèle ne pouvait jamais corriger un appel invalide.
+
+      it "renvoie une erreur d'arguments au modèle, qui se corrige au tour suivant" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo") do |args|
+          "18°C à #{args.city}"
+        end)
+
+        bad_call = Core::AIMessage.new("", tool_calls: [
+          Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({"ville": "Paris"})),
+        ])
+        good_call = Core::AIMessage.new("", tool_calls: [
+          Core::ToolCall.new(id: "c2", name: "get_weather", arguments: %({"city": "Paris"})),
+        ])
+        model = ScriptedChatModel.new([bad_call, good_call, Core::AIMessage.new("18°C à Paris.")])
+
+        result = ToolCallingAgent.new(model: model, tools: registry).run("Météo ?")
+
+        result.content.should eq("18°C à Paris.")
+        model.calls.size.should eq(3)
+        error_msg, ok_msg = tool_messages(model)
+        error_msg.tool_call_id.should eq("c1")
+        error_msg.error?.should be_true
+        ok_msg.error?.should be_false
+        error_msg.content.should contain("Arguments invalides pour l'outil 'get_weather'")
+        error_msg.content.should contain("Corrigez l'appel")
+        ok_msg.tool_call_id.should eq("c2")
+        ok_msg.content.should eq("18°C à Paris")
+      end
+
+      it "renvoie un outil halluciné au modèle avec la liste des outils disponibles" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+
+        hallucinated = Core::AIMessage.new("", tool_calls: [
+          Core::ToolCall.new(id: "c1", name: "inexistant", arguments: "{}"),
+        ])
+        model = ScriptedChatModel.new([hallucinated, Core::AIMessage.new("fin")])
+
+        ToolCallingAgent.new(model: model, tools: registry).run("q").content.should eq("fin")
+        feedback = tool_messages(model).first.content
+        feedback.should contain("Tool not found: inexistant")
+        feedback.should contain("Outils disponibles : tool_a")
+      end
+
+      it "normalise et renvoie une exception quelconque levée par l'outil" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("boom", "Échoue") { |_| raise "division par zéro" })
+
+        call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "boom", arguments: "{}")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("désolé")])
+
+        ToolCallingAgent.new(model: model, tools: registry).run("q").content.should eq("désolé")
+        tool_messages(model).first.content.should contain("division par zéro")
+      end
+
+      it "propage l'erreur si handle_tool_errors: false (comportement historique)" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo") { |args| args.city })
+        call = Core::AIMessage.new("", tool_calls: [
+          Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({})),
+        ])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("jamais atteint")])
+        agent = ToolCallingAgent.new(model: model, tools: registry, handle_tool_errors: false)
+
+        expect_raises(Errors::ToolExecutionError, /Arguments invalides/) { agent.run("q") }
+        model.calls.size.should eq(1)
+      end
+
+      it "propage toujours les pannes d'infrastructure (MCPError de transport)" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("remote", "Outil MCP") do |_|
+          raise Errors::MCPError.new("Connexion MCP fermée inopinément")
+        end)
+        call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "remote", arguments: "{}")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("jamais atteint")])
+
+        expect_raises(Errors::MCPError, /Connexion MCP fermée/) do
+          ToolCallingAgent.new(model: model, tools: registry).run("q")
+        end
+      end
+
+      it "run_stream signale l'échec via ToolResult#tool_error?" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo") { |args| args.city })
+
+        model = ScriptedStreamAgentModel.new
+        model.steps << {[""], [Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({}))]}
+        model.steps << {["ok"], nil}
+
+        events = [] of AgentStreamEvent
+        ToolCallingAgent.new(model: model, tools: registry).run_stream("q") { |e| events << e }
+
+        result_event = events.find!(&.tool_result?)
+        result_event.tool_error?.should be_true
+        result_event.tool_result.not_nil!.should contain("Arguments invalides")
+        events.last.final?.should be_true
+      end
+    end
+
+    describe "tool_choice contraignant limité au premier tour" do
+      # Revue : un choix `required` / outil forcé maintenu à chaque tour
+      # interdisait toute réponse finale → AgentMaxIterationsError garantie.
+
+      it "ToolChoice.required : forcé au 1er tour, relâché ensuite — l'agent conclut" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("réponse finale")])
+
+        agent = ToolCallingAgent.new(model: model, tools: registry,
+          tool_choice: Core::ToolChoice.required, max_iterations: 3)
+
+        agent.run("q").content.should eq("réponse finale")
+        model.call_tool_choices.should eq([Core::ToolChoice.required, nil])
+      end
+
+      it "ToolChoice.tool(n) avec disable_parallel_tool_use : relâché en auto en conservant le flag" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
+        model = ScriptedChatModel.new([call, call, Core::AIMessage.new("fin")])
+
+        forced = Core::ToolChoice.tool("tool_a", disable_parallel_tool_use: true)
+        ToolCallingAgent.new(model: model, tools: registry, tool_choice: forced).run("q")
+
+        relaxed = Core::ToolChoice.auto(disable_parallel_tool_use: true)
+        model.call_tool_choices.should eq([forced, relaxed, relaxed])
+      end
+
+      it "ToolChoice.auto est conservé à tous les tours" do
+        registry = Core::ToolRegistry.new
+        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("fin")])
+
+        choice = Core::ToolChoice.auto(disable_parallel_tool_use: true)
+        ToolCallingAgent.new(model: model, tools: registry, tool_choice: choice).run("q")
+
+        model.call_tool_choices.should eq([choice, choice])
       end
     end
   end

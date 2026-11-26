@@ -64,6 +64,29 @@ module LangChain::Providers
       result["role"].as_s.should eq("user")
       result["content"][0]["type"].as_s.should eq("tool_result")
       result["content"][0]["tool_use_id"].as_s.should eq("toolu_1")
+      result["content"][0]["is_error"]?.should be_nil # succès : champ omis
+      server.close
+    end
+
+    it "marque is_error: true le tool_result d'un ToolMessage en erreur" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      tc = Core::ToolCall.new("toolu_1", "weather", %q({"ville": "Paris"}))
+      msgs = [] of Core::Message
+      msgs << Core::HumanMessage.new("météo ?")
+      msgs << Core::AIMessage.new("", tool_calls: [tc])
+      msgs << Core::ToolMessage.new("Arguments invalides", tool_call_id: "toolu_1",
+        name: "weather", status: Core::ToolMessage::Status::Error)
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.invoke(msgs)
+
+      block = JSON.parse(server.last_body)["messages"][2]["content"][0]
+      block["type"].as_s.should eq("tool_result")
+      block["is_error"].as_bool.should be_true
+      block["content"].as_s.should eq("Arguments invalides")
       server.close
     end
 

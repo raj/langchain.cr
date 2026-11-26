@@ -52,8 +52,11 @@ end
 ```
 
 `receive?` retourne `nil` quand le canal est **fermé** — c'est le signal de fin
-de flux (normal *ou* causé par une erreur : dans ce cas l'exception est
-journalisée et le canal se ferme proprement, le processus ne crashe pas).
+de flux normale. Si le flux échoue (clé invalide, coupure réseau...), les
+fragments déjà émis sont livrés, puis `receive?` **relance l'exception
+d'origine** (p.ex. `Errors::AuthenticationError`) : un échec n'est jamais
+confondu avec une fin normale, et la fiber productrice ne crashe pas le
+process. Même garantie pour `(prompt | model | parser).stream`.
 
 ## 4. Sortie attendue
 

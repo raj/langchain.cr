@@ -58,6 +58,16 @@ Côté exécution :
 - JSON invalide ou champ manquant → `Errors::ToolExecutionError` (jamais
   d'exception de parsing qui fuit vers l'agent).
 
+Dans un agent, ces erreurs **ne l'interrompent pas** : avec
+`handle_tool_errors: true` (défaut), une `ToolExecutionError` (arguments
+invalides, échec de l'outil, résultat MCP `isError`) ou une
+`ToolNotFoundError` (outil halluciné — la liste des outils disponibles est
+alors jointe) est renvoyée au modèle sous forme de `ToolMessage` marqué
+`status: Error` (`tool_msg.error? == true` ; transmis à Anthropic en
+`tool_result.is_error`), et il corrige son appel au tour suivant. Les pannes d'infrastructure (transport
+MCP, timeouts, erreurs d'API) se propagent toujours ; `handle_tool_errors:
+false` restaure la propagation de toutes les erreurs.
+
 Pour un outil jetable sans struct : `LambdaTool.new("nom", "description") { |args_json| ... }`.
 
 ### Outils stricts (arguments garantis conformes au schéma)
@@ -131,6 +141,12 @@ agent = LangChain::Agents::ToolCallingAgent.new(
   tool_choice: LangChain::Core::ToolChoice.tool("convert_currency"),
 )
 ```
+
+Dans un agent, un choix contraignant (`required`, outil forcé) ne
+s'applique qu'au **premier tour** : les tours suivants repassent en `auto`
+(en conservant `disable_parallel_tool_use`), sans quoi le modèle ne
+pourrait jamais formuler sa réponse finale. `auto` s'applique à tous les
+tours.
 
 Sans agent, directement sur le modèle (retourne une copie liée) :
 
@@ -228,9 +244,10 @@ Déroulé des événements pour un tour à deux étapes : deltas de texte
 (« Je cherche... »), `ToolCallRequested`, `ToolResult`, deltas de la
 réponse finale, puis `Final` avec l'`AIMessage` complète (aussi valeur de
 retour). La mémoire, les middlewares et les garde-fous (itérations max)
-se comportent exactement comme avec `run` ; en cas d'erreur
-(`ToolExecutionError`, `AgentMaxIterationsError`), elle se propage et les
-événements déjà émis restent valides. `AgentExecutor#run_stream` délègue
+se comportent exactement comme avec `run`. Une erreur d'outil renvoyée au
+modèle est émise comme `ToolResult` avec `event.tool_error? == true` ; une
+erreur propagée (`AgentMaxIterationsError`, erreur d'API...) laisse valides
+les événements déjà émis. `AgentExecutor#run_stream` délègue
 à l'agent.
 
 **Précédent** : [Tutoriel 4](tutorial_04_fr.md) · **Suivant** : [Tutoriel 6 — Ollama local](tutorial_06_fr.md)

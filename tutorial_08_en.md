@@ -38,7 +38,9 @@ Each remote tool is wrapped by an `MCP::ToolAdapter`:
 - `parameters_schema` — the MCP `inputSchema`, forwarded as-is to the model;
 - `call` — serializes arguments, invokes `tools/call` on the server, and
   returns the response content text (remote errors and `isError` results are
-  converted to `Errors::ToolExecutionError`).
+  converted to `Errors::ToolExecutionError` — inside an agent they are sent
+  back to the model, see tutorial 5; `Errors::MCPError` transport failures
+  propagate).
 
 ## 3. Plugging into an agent
 

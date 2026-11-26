@@ -29,6 +29,7 @@ require "./langchain/core/tools/dsl"
 # Cœur : runnables (LCEL)
 require "./langchain/core/runnables/callbacks"
 require "./langchain/core/runnables/config"
+require "./langchain/core/runnables/chunk_channel"
 require "./langchain/core/runnables/runnable"
 require "./langchain/core/runnables/chain"
 require "./langchain/core/runnables/lambda"

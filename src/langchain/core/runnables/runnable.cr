@@ -50,15 +50,22 @@ module LangChain::Core
     # Défaut : canal à une émission unique (vue `AIMessageChunk` du
     # résultat complet). La garde macro ne matérialise ce corps QUE pour
     # une sortie `AIMessage` — condition nécessaire pour fragmenter.
+    # Un échec d'`invoke` est transmis au consommateur (`ChunkChannel#fail`)
+    # au lieu de tuer la fiber.
     def stream_chunks_channel(input : Input,
                               config : RunnableConfig? = nil) : Channel(AIMessageChunk)
       {% if Output == AIMessage %}
-        channel = Channel(AIMessageChunk).new(1)
+        channel = ChunkChannel.new(1)
         spawn do
-          result = invoke(input, config)
-          channel.send(AIMessageChunk.new(result.content))
-        ensure
-          channel.close
+          begin
+            result = invoke(input, config)
+            channel.send(AIMessageChunk.new(result.content))
+            channel.close
+          rescue Channel::ClosedError
+            # consommateur parti : rien à transmettre
+          rescue ex
+            channel.fail(ex)
+          end
         end
         channel
       {% else %}

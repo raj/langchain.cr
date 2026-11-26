@@ -85,6 +85,29 @@ describe LangChain::Core::Message do
     end
   end
 
+  describe "ToolMessage#status" do
+    it "vaut Success par défaut, émis explicitement dans le JSON" do
+      msg = LangChain::Core::ToolMessage.new("4", tool_call_id: "c1")
+      msg.status.success?.should be_true
+      msg.error?.should be_false
+      msg.to_json.should eq(%({"role":"tool","content":"4","tool_call_id":"c1","status":"success"}))
+    end
+
+    it "émet status=error et le préserve à la relecture polymorphe" do
+      msg = LangChain::Core::ToolMessage.new("boom", tool_call_id: "c1",
+        status: LangChain::Core::ToolMessage::Status::Error)
+      msg.to_json.should contain(%("status":"error"))
+      parsed = LangChain::Core::Message.parse(msg.to_json).as(LangChain::Core::ToolMessage)
+      parsed.error?.should be_true
+      parsed.should eq(msg)
+    end
+
+    it "relit un JSON sans status en Success (défaut)" do
+      parsed = LangChain::Core::Message.parse(%({"role":"tool","content":"r","tool_call_id":"c1"}))
+      parsed.as(LangChain::Core::ToolMessage).status.success?.should be_true
+    end
+  end
+
   describe "AIMessage" do
     it "has_tool_calls? distingue vide et absent" do
       LangChain::Core::AIMessage.new("x").has_tool_calls?.should be_false

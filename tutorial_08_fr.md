@@ -39,7 +39,9 @@ Chaque outil distant est enveloppé par un `MCP::ToolAdapter` :
 - `parameters_schema` — le `inputSchema` MCP, transmis tel quel au modèle ;
 - `call` — sérialise les arguments, appelle `tools/call` sur le serveur, et
   retourne le texte du contenu de réponse (les erreurs distantes et
-  `isError` sont converties en `Errors::ToolExecutionError`).
+  `isError` sont converties en `Errors::ToolExecutionError` — dans un agent,
+  elles sont renvoyées au modèle, cf. tutoriel 5 ; les pannes de transport
+  `Errors::MCPError` se propagent).
 
 ## 3. Brancher sur un agent
 

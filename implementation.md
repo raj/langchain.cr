@@ -677,16 +677,21 @@ module LangChain::Core
     # Streaming par bloc (itérateur avec yield)
     abstract def stream(messages : Array(Message), &block : AIMessageChunk ->) : AIMessage
 
-    # Streaming via Channel Crystal (CSP)
+    # Streaming via Channel Crystal (CSP). `ChunkChannel` (sous-classe de
+    # `Channel(AIMessageChunk)`) porte l'erreur du producteur : les fragments
+    # émis sont livrés, puis `receive?` RELANCE l'exception d'origine en fin
+    # de flux (jamais avalée, jamais relancée dans la fiber). Même transport
+    # pour le protocole delta de `Chain#stream`.
     def stream_channel(messages : Array(Message)) : Channel(AIMessageChunk)
-      channel = Channel(AIMessageChunk).new
+      channel = ChunkChannel.new(STREAM_CHANNEL_BUFFER)
       spawn do
         begin
-          stream(messages) do |chunk|
-            channel.send(chunk)
-          end
-        ensure
+          stream(messages) { |chunk| channel.send(chunk) }
           channel.close
+        rescue Channel::ClosedError
+          # consommateur parti
+        rescue ex
+          channel.fail(ex)
         end
       end
       channel
@@ -1313,10 +1318,14 @@ module LangChain::Agents
       @tools : Core::ToolRegistry,
       @middlewares = [] of AgentMiddleware,
       @history : Memory::BaseChatHistory? = nil,
-      @tool_choice : Core::ToolChoice? = nil
+      @tool_choice : Core::ToolChoice? = nil,
+      @handle_tool_errors : Bool = true
     )
       # Revue : les outils sont re-liés à chaque `run` (un outil enregistré
       # tardivement reste exposé au modèle).
+      # Revue : un `tool_choice` contraignant (`required`, outil forcé) ne
+      # vaut que pour le 1er tour — relâché ensuite en `auto` (flag
+      # `disable_parallel_tool_use` conservé), sinon aucune réponse finale.
     end
 
     def run(user_prompt : String, system_prompt : String? = nil) : Core::AIMessage
@@ -1352,7 +1361,10 @@ module LangChain::Agents
           return ai_message
         end
 
-        # Exécution des outils requis
+        # Exécution des outils requis. `handle_tool_errors` (défaut) :
+        # ToolExecutionError / ToolNotFoundError → ToolMessage d'erreur
+        # (`status: Error` → Anthropic `tool_result.is_error`) renvoyé au
+        # modèle (il se corrige) ; pannes d'infra propagées.
         ai_message.tool_calls.not_nil!.each do |tc|
           tool_result = @tools.execute(tc.function.name, tc.function.arguments)
           tool_msg = Core::ToolMessage.new(tool_result, tool_call_id: tc.id, name: tc.function.name)

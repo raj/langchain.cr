@@ -51,9 +51,11 @@ end
 ```
 
 `receive?` returns `nil` when the channel is **closed** — that is the
-end-of-stream signal (whether normal *or* caused by an error: in that case
-the exception is logged and the channel closes cleanly, the process does not
-crash).
+normal end-of-stream signal. If the stream fails (invalid key, network
+drop...), the chunks already emitted are delivered, then `receive?`
+**re-raises the original exception** (e.g. `Errors::AuthenticationError`):
+a failure is never mistaken for a normal end, and the producer fiber does
+not crash the process. Same guarantee for `(prompt | model | parser).stream`.
 
 ## 4. Expected output
 

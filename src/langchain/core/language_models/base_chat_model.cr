@@ -28,10 +28,12 @@ module LangChain::Core
     # Streaming via Channel Crystal (CSP) : producteur/consommateur découplés.
     #
     # Le canal est bufferisé : un consommateur lent ne bloque pas immédiatement
-    # la fiber productrice. En cas d'erreur du flux, le canal est fermé
-    # prématurément (le consommateur voit simplement la fin du flux) et
-    # l'exception est journalisée — la relancer dans la fiber tuerait le
-    # process (« Unhandled exception in spawn », cf. revue du Sprint 0 sur batch).
+    # la fiber productrice. En cas d'erreur du flux, l'exception n'est PAS
+    # relancée dans la fiber (« Unhandled exception in spawn », cf. revue du
+    # Sprint 0 sur batch) : elle est transmise au consommateur via
+    # `ChunkChannel#fail` — les fragments déjà émis sont livrés, puis
+    # `receive?` RELANCE l'exception d'origine en fin de flux (un échec
+    # n'est jamais confondu avec une fin normale).
     #
     # ATTENTION : un consommateur qui abandonne un flux NON terminé doit
     # fermer le canal (`channel.close`) — faute de quoi la fiber productrice
@@ -39,16 +41,18 @@ module LangChain::Core
     STREAM_CHANNEL_BUFFER = 32
 
     def stream_channel(messages : Array(Message)) : Channel(AIMessageChunk)
-      channel = Channel(AIMessageChunk).new(STREAM_CHANNEL_BUFFER)
+      channel = ChunkChannel.new(STREAM_CHANNEL_BUFFER)
       spawn do
         begin
           stream(messages) do |chunk|
             channel.send(chunk)
           end
-        rescue ex
-          BaseChatModel.logger.error(exception: ex) { "stream_channel : flux interrompu, canal fermé" }
-        ensure
           channel.close
+        rescue Channel::ClosedError
+          # Le consommateur a abandonné le flux (canal fermé de son côté).
+        rescue ex
+          BaseChatModel.logger.debug(exception: ex) { "stream_channel : flux interrompu, erreur transmise au consommateur" }
+          channel.fail(ex)
         end
       end
       channel

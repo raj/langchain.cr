@@ -76,6 +76,26 @@ module LangChain::Providers
       server.close
     end
 
+    it "n'envoie pas le status d'un ToolMessage en erreur (aucun équivalent API)" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      msgs = [] of Core::Message
+      msgs << Core::HumanMessage.new("météo ?")
+      msgs << Core::AIMessage.new("", tool_calls: [Core::ToolCall.new("call_1", "weather", "{}")])
+      msgs << Core::ToolMessage.new("Arguments invalides", tool_call_id: "call_1",
+        status: Core::ToolMessage::Status::Error)
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      model.invoke(msgs)
+
+      tool = JSON.parse(server.last_body)["messages"][2].as_h
+      tool.keys.sort.should eq(["content", "role", "tool_call_id"])
+      tool["content"].as_s.should eq("Arguments invalides")
+      server.close
+    end
+
     it "injecte les outils liés au format OpenAI" do
       server = StubLLMServer.new do |context|
         context.response.print openai_completion

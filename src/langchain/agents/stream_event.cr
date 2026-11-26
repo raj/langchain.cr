@@ -17,6 +17,7 @@ module LangChain::Agents
     getter delta : String?                  # TextDelta
     getter tool_call : Core::ToolCall?      # ToolCallRequested / ToolResult
     getter tool_result : String?            # ToolResult
+    getter? tool_error : Bool               # ToolResult : l'outil a échoué (erreur renvoyée au modèle)
     getter final_message : Core::AIMessage? # Final
 
     # Fragment de texte émis par le modèle.
@@ -30,8 +31,10 @@ module LangChain::Agents
     end
 
     # Un outil demandé a été exécuté : son résultat est disponible.
-    def self.tool_result(tool_call : Core::ToolCall, result : String) : self
-      new(Kind::ToolResult, tool_call: tool_call, tool_result: result)
+    # `error: true` — l'outil a échoué ; `result` est alors le message
+    # d'erreur renvoyé au modèle (`ToolCallingAgent#handle_tool_errors?`).
+    def self.tool_result(tool_call : Core::ToolCall, result : String, *, error : Bool = false) : self
+      new(Kind::ToolResult, tool_call: tool_call, tool_result: result, tool_error: error)
     end
 
     # Réponse finale complète de l'agent.
@@ -42,8 +45,10 @@ module LangChain::Agents
     private def initialize(kind : Kind, delta : String? = nil,
                            tool_call : Core::ToolCall? = nil,
                            tool_result : String? = nil,
-                           final_message : Core::AIMessage? = nil)
+                           final_message : Core::AIMessage? = nil,
+                           tool_error : Bool = false)
       @kind = kind
+      @tool_error = tool_error
       @delta = delta
       @tool_call = tool_call
       @tool_result = tool_result

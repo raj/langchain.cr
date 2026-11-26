@@ -4,12 +4,15 @@ class ScriptedChatModel < LangChain::Core::BaseChatModel
   property calls = [] of Array(LangChain::Core::Message)
   property bound_tools_list = [] of LangChain::Core::Tool
   property bound_tool_choice : LangChain::Core::ToolChoice? = nil
+  # tool_choice lié au moment de CHAQUE appel (partagé entre copies, comme `calls`).
+  property call_tool_choices = [] of LangChain::Core::ToolChoice?
 
   def initialize(@responses : Array(LangChain::Core::AIMessage) = [] of LangChain::Core::AIMessage)
   end
 
   def invoke(input : LangChain::Core::PromptValue, config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
     @calls << input.to_messages
+    @call_tool_choices << @bound_tool_choice
     @responses.shift? || LangChain::Core::AIMessage.new("Default response")
   end
 
@@ -25,6 +28,7 @@ class ScriptedChatModel < LangChain::Core::BaseChatModel
     @bound_tool_choice = tool_choice
     copy = ScriptedChatModel.new(@responses)
     copy.calls = @calls
+    copy.call_tool_choices = @call_tool_choices
     copy.bound_tools_list = tools
     copy.bound_tool_choice = tool_choice
     copy

@@ -107,12 +107,34 @@ module LangChain::Core
   end
 
   # Résultat d'un appel d'outil, renvoyé au modèle.
+  #
+  # `status` (cf. `status` de LangChain.py) : `Error` quand `content` est le
+  # message d'erreur d'un outil en échec (`ToolCallingAgent` avec
+  # `handle_tool_errors`). Les adaptateurs le transmettent quand l'API le
+  # supporte (Anthropic : `tool_result.is_error`) ; OpenAI n'a pas
+  # d'équivalent — le contenu porte alors seul l'information.
+  #
+  # Sérialisation : `status` est toujours émis (`"success"` / `"error"`) ;
+  # un JSON sans `status` se relit en `Success`.
   struct ToolMessage < Message
+    enum Status
+      Success
+      Error
+    end
+
     getter tool_call_id : String
     getter name : String?
 
-    def initialize(content : String, @tool_call_id : String, @name : String? = nil)
+    getter status : Status = Status::Success
+
+    def initialize(content : String, @tool_call_id : String, @name : String? = nil,
+                   @status : Status = Status::Success)
       super(MessageRole::Tool, content)
+    end
+
+    # L'outil a-t-il échoué (`content` = message d'erreur) ?
+    def error? : Bool
+      @status.error?
     end
   end
 end

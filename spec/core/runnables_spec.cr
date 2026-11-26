@@ -125,17 +125,45 @@ describe LangChain::Core::Runnable do
     runnable.invoke(42).should eq("42")
   end
 
-  it "stream_channel ferme le canal au lieu de crasher si le flux échoue" do
-    # Revue : une exception dans la fiber spawnée tuerait le process
-    # (« Unhandled exception in spawn ») — le canal doit juste se fermer.
+  it "stream_channel transmet l'échec du flux au consommateur sans crasher la fiber" do
+    # Revue : une exception relancée dans la fiber spawnée tuerait le
+    # process (« Unhandled exception in spawn ») ; mais l'avaler ferait
+    # passer l'échec pour une fin normale. Elle est relancée côté
+    # consommateur, à la fin du flux.
     model = EchoModel.new # stream lève NotImplementedError
     channel = model.stream_channel([LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
 
     received = [] of String
+    expect_raises(NotImplementedError) do
+      while chunk = channel.receive?
+        received << chunk.content
+      end
+    end
+    received.should be_empty # flux interrompu avant tout chunk
+  end
+
+  it "stream_channel livre les fragments émis AVANT de relancer l'erreur d'origine" do
+    model = FailingStreamModel.new(deltas: ["Bon", "jour"])
+    channel = model.stream_channel([LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
+
+    received = [] of String
+    expect_raises(LangChain::Errors::AuthenticationError, /clé invalide/) do
+      while chunk = channel.receive?
+        received << chunk.content
+      end
+    end
+    received.should eq(["Bon", "jour"])
+  end
+
+  it "stream_channel termine normalement (receive? → nil) quand le flux réussit" do
+    channel = StreamScriptedModel.new.stream_channel(
+      [LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
+    received = [] of String
     while chunk = channel.receive?
       received << chunk.content
     end
-    received.should be_empty # flux interrompu avant tout chunk : fin propre
+    received.should eq(["Bon", "jour", " !"])
+    channel.as(LangChain::Core::ChunkChannel).error.should be_nil
   end
 
   describe "streaming LCEL composé" do
@@ -196,6 +224,42 @@ describe LangChain::Core::Runnable do
       received = [] of Int32
       chain.stream(LangChain::Core::StringPromptValue.new("q")) { |n| received << n }
       received.should eq(["BONJOUR !".size])
+    end
+
+    describe "propagation des erreurs du flux" do
+      # Revue : l'échec du producteur était avalé dans la fiber — le
+      # consommateur voyait une fin de flux normale (0 chunk, aucune exception).
+
+      it "(prompt | model | StringOutputParser) relance l'erreur d'origine après les deltas émis" do
+        prompt = LangChain::Core::PromptTemplate.from_template("{q}")
+        chain = prompt | FailingStreamModel.new(deltas: ["Bon", "jour"]) | LangChain::Core::StringOutputParser.new
+
+        received = [] of String
+        expect_raises(LangChain::Errors::AuthenticationError, /clé invalide/) do
+          chain.stream({"q" => "x"}) { |chunk| received << chunk }
+        end
+        received.should eq(["Bon", "jour"]) # les deltas déjà livrés restent valides
+      end
+
+      it "(model | JsonOutputParser) relance l'erreur d'API, pas une OutputParserError trompeuse" do
+        chain = FailingStreamModel.new | LangChain::Core::JsonOutputParser(Hash(String, Int32)).new
+
+        expect_raises(LangChain::Errors::AuthenticationError) do
+          chain.stream(LangChain::Core::StringPromptValue.new("q")) { |_| }
+        end
+      end
+
+      it "chaîne consommatrice (model | (lambda | lambda)) relance aussi l'erreur" do
+        upcase = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
+        size = LangChain::Core::LambdaRunnable(String, Int32).new(&.size)
+        chain = FailingStreamModel.new(deltas: ["x"]) | (upcase | size)
+
+        received = [] of Int32
+        expect_raises(LangChain::Errors::AuthenticationError) do
+          chain.stream(LangChain::Core::StringPromptValue.new("q")) { |n| received << n }
+        end
+        received.should be_empty # agrégat partiel jamais émis comme résultat
+      end
     end
   end
 end

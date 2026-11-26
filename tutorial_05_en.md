@@ -58,6 +58,16 @@ On the execution side:
 - invalid JSON or missing field → `Errors::ToolExecutionError` (never a
   parsing exception leaking into the agent).
 
+Inside an agent, these errors **do not abort it**: with
+`handle_tool_errors: true` (default), a `ToolExecutionError` (invalid
+arguments, tool failure, MCP `isError` result) or a `ToolNotFoundError`
+(hallucinated tool — the list of available tools is appended) is sent back
+to the model as a `ToolMessage` flagged `status: Error`
+(`tool_msg.error? == true`; forwarded to Anthropic as
+`tool_result.is_error`), and it fixes its call on the next turn.
+Infrastructure failures (MCP transport, timeouts, API errors) always
+propagate; `handle_tool_errors: false` restores propagation of every error.
+
 For a throwaway tool without a struct: `LambdaTool.new("name", "description") { |args_json| ... }`.
 
 ### Strict tools (arguments guaranteed schema-conformant)
@@ -130,6 +140,11 @@ agent = LangChain::Agents::ToolCallingAgent.new(
   tool_choice: LangChain::Core::ToolChoice.tool("convert_currency"),
 )
 ```
+
+Inside an agent, a constraining choice (`required`, forced tool) only
+applies to the **first turn**: following turns fall back to `auto` (keeping
+`disable_parallel_tool_use`), otherwise the model could never produce its
+final answer. `auto` applies to every turn.
 
 Without an agent, directly on the model (returns a bound copy):
 
@@ -224,9 +239,10 @@ end
 Event flow for a two-step run: text deltas ("Let me look..."),
 `ToolCallRequested`, `ToolResult`, deltas of the final answer, then `Final`
 with the complete `AIMessage` (also the return value). Memory, middlewares
-and guard rails (max iterations) behave exactly like `run`; on error
-(`ToolExecutionError`, `AgentMaxIterationsError`) it propagates and events
-already emitted stay valid. `AgentExecutor#run_stream` delegates to the
+and guard rails (max iterations) behave exactly like `run`. A tool error
+sent back to the model is emitted as a `ToolResult` with
+`event.tool_error? == true`; a propagated error (`AgentMaxIterationsError`,
+API error...) leaves already-emitted events valid. `AgentExecutor#run_stream` delegates to the
 agent.
 
 **Previous**: [Tutorial 4](tutorial_04_en.md) · **Next**: [Tutorial 6 — local Ollama](tutorial_06_en.md)

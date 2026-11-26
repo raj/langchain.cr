@@ -234,12 +234,16 @@ module LangChain::Providers
       })
     end
 
+    # `is_error: true` (champ API) pour un outil en échec : le modèle sait
+    # que `content` est une erreur à corriger, pas un résultat.
     private def tool_result_block(message : Core::ToolMessage) : JSON::Any
-      JSON::Any.new({
+      block = {
         "type"        => JSON::Any.new("tool_result"),
         "tool_use_id" => JSON::Any.new(message.tool_call_id),
         "content"     => JSON::Any.new(message.content),
-      })
+      }
+      block["is_error"] = JSON::Any.new(true) if message.error?
+      JSON::Any.new(block)
     end
 
     # --- Payload & headers ---
