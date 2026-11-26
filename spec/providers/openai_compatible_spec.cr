@@ -640,4 +640,110 @@ module LangChain::Providers
       server.close
     end
   end
+
+  describe "revue approfondie : transport et parsing" do
+    it "conserve le chemin de base_url (/v1) en invoke et en stream" do
+      # Revue : HTTP::Client.new(uri) ne garde que l'hôte — OpenAI recevait
+      # /chat/completions au lieu de /v1/chat/completions (404).
+      server = StubLLMServer.new do |context|
+        context.response.print openai_completion
+      end.start
+
+      # slash final toléré
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url("/v1/"))
+      model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      server.last_path.should eq("/v1/chat/completions")
+      server.close
+
+      stream_server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "ok"})
+        context.response << "data: [DONE]\n\n"
+      end.start
+      streaming = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: stream_server.base_url("/api/v1"))
+      streaming.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }
+      stream_server.last_path.should eq("/api/v1/chat/completions")
+      stream_server.close
+    end
+
+    it "retente les 529 (surcharge) et 408" do
+      attempts = 0
+      server = StubLLMServer.new do |context|
+        attempts += 1
+        case attempts
+        when 1 then context.response.status_code = 529
+        when 2 then context.response.status_code = 408
+        else        context.response.print openai_completion("ok")
+        end
+      end.start
+
+      pool = ClientPool.new(URI.parse(server.base_url), max_retry_delay: 5.milliseconds)
+      pool.post_json("/chat/completions", "{}", HTTP::Headers.new).status_code.should eq(200)
+      server.request_count.should eq(3)
+      server.close
+    end
+
+    it "stream : une erreur en simple chaîne ({\"error\": \"...\"}) est levée" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"content" => "Il fait "})
+        context.response << %(data: {"error": "model overloaded"}\n\n)
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::APIError, /model overloaded/) do
+        model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }
+      end
+      server.close
+    end
+
+    it "stream : tool_call sans index (position) ni id (synthétisé)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"tool_calls" => [
+          {"function" => {"name" => "weather", "arguments" => %q({"city": "Lyon"})}},
+        ]})
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      final = model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }
+      tc = final.tool_calls.not_nil!.first
+      tc.id.should eq("call_0")
+      tc.name.should eq("weather")
+      tc.arguments.should eq(%q({"city": "Lyon"}))
+      server.close
+    end
+
+    it "stream : tool_call sans nom → MalformedResponseError (pas de KeyError)" do
+      server = StubLLMServer.new do |context|
+        context.response.headers["Content-Type"] = "text/event-stream"
+        context.response << openai_sse_event({"tool_calls" => [
+          {"index" => 0, "id" => "c1", "function" => {"arguments" => "{}"}},
+        ]})
+        context.response << "data: [DONE]\n\n"
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      expect_raises(Errors::MalformedResponseError, /sans function.name/) do
+        model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| }
+      end
+      server.close
+    end
+
+    it "invoke : arguments vides d'un outil sans paramètre → \"{}\"" do
+      server = StubLLMServer.new do |context|
+        context.response.print({
+          "choices" => [{"message" => {"role" => "assistant", "content" => nil, "tool_calls" => [
+            {"id" => "c1", "type" => "function", "function" => {"name" => "now", "arguments" => ""}},
+          ]}}],
+        }.to_json)
+      end.start
+
+      model = OpenAICompatibleChatModel.new("gpt-4o-mini", api_key: "t", base_url: server.base_url)
+      message = model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      message.tool_calls.not_nil!.first.arguments.should eq("{}")
+      server.close
+    end
+  end
 end

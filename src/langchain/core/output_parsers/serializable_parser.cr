@@ -35,6 +35,9 @@ module LangChain::Core
     include Runnable(PromptValue, T)
 
     def initialize(@model : BaseChatModel, @native : Bool = false, @repair_attempts : Int32 = 2)
+      if @repair_attempts < 0
+        raise ArgumentError.new("repair_attempts doit être positif ou nul (reçu : #{@repair_attempts})")
+      end
     end
 
     def invoke(input : PromptValue, config : RunnableConfig? = nil) : T
@@ -47,7 +50,7 @@ module LangChain::Core
           return T.from_json(JsonSanitizer.extract(response.content))
         rescue ex : JSON::ParseException
           # Budget épuisé : on lève en portant la cause du dernier échec.
-          if attempt == @repair_attempts
+          if attempt >= @repair_attempts
             raise Errors::OutputParserError.new(
               "La réponse du modèle n'est pas un #{T} valide après #{attempt + 1} tentative(s) : #{ex.message}")
           end

@@ -34,7 +34,9 @@ module LangChain::Core
 
     private def self.from_pull(pull : JSON::PullParser) : Message
       raw = pull.read_raw
-      role = JSON.parse(raw)["role"]?.try(&.as_s?)
+      # `as_h?` : un élément non objet (`"hello"`, `1`) lève ArgumentError
+      # (typée) au lieu de l'Exception générique de `JSON::Any#[]?`.
+      role = JSON.parse(raw).as_h?.try(&.["role"]?).try(&.as_s?)
       unless role
         raise ArgumentError.new("Message sans champ 'role' : #{raw.each_char.first(80).join}")
       end

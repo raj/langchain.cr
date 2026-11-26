@@ -13,7 +13,9 @@ module LangChain::Providers
   #   = 4 requêtes au plus. Après épuisement, levée d'une erreur typée
   #   (`Errors::RateLimitError`, `Errors::APIError`, ...).
   class ClientPool
-    RETRYABLE_STATUSES   = {429, 500, 502, 503, 504}
+    # 408 (timeout côté serveur) et 529 (Anthropic `overloaded_error`) en
+    # plus des 429/5xx classiques — comme les SDK officiels.
+    RETRYABLE_STATUSES   = {408, 429, 500, 502, 503, 504, 529}
     DEFAULT_MAX_RETRIES  =       3
     DEFAULT_BASE_DELAY   = 0.5_f64
     RETRY_JITTER_SECONDS =    0.25
@@ -37,6 +39,16 @@ module LangChain::Providers
       # pré-remplissage FIFO qui alternerait entre les clients du pool).
       @idle = Channel(HTTP::Client).new(@pool_size)
       @created = Atomic(Int32).new(0)
+      # `HTTP::Client.new(uri)` ne garde que l'hôte, le port et TLS : le
+      # CHEMIN de `base_url` (`https://api.openai.com/v1`, `.../api/v1`)
+      # serait perdu. Il préfixe donc chaque requête.
+      @path_prefix = @base_url.path.rstrip('/')
+    end
+
+    # Chemin complet d'une requête : préfixe de `base_url` + chemin relatif
+    # du fournisseur (`/v1` + `/chat/completions`).
+    def request_path(path : String) : String
+      "#{@path_prefix}#{path}"
     end
 
     # Emprunte un client (bloque si le pool est épuisé), exécute le bloc,
@@ -93,7 +105,7 @@ module LangChain::Providers
       loop do
         response = with_client do |client|
           with_request_timeout(client, timeout) do
-            client.post(path, headers: headers, body: body)
+            client.post(request_path(path), headers: headers, body: body)
           end
         end
         return response if response.status.success?
@@ -124,7 +136,7 @@ module LangChain::Providers
         delay = DEFAULT_BASE_DELAY.seconds
         result = with_client do |client|
           with_request_timeout(client, timeout) do
-            client.post(path, headers: headers, body: body) do |response|
+            client.post(request_path(path), headers: headers, body: body) do |response|
               if response.status.success?
                 yield response
               elsif retryable?(response)

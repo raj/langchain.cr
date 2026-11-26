@@ -125,7 +125,10 @@ bloquer ni tuer les autres appels. `max_concurrency` doit valoir au moins 1
 - Les chaînes se **streament** aussi : `chain.stream(input) { |token| ... }`
   livre les deltas du modèle au fil de l'eau quand la chaîne s'y prête
   (cf. tutoriel 2, §6). Le bloc est capturé : `break` y est interdit
-  (utilisez `next`, ou levez une exception pour interrompre).
+  (utilisez `next`, ou levez une exception pour interrompre — le flux du
+  modèle est alors libéré proprement). Un maillon placé APRÈS le parser
+  (`... | parser | lambda`) reçoit le texte complet, une seule fois (comme
+  `invoke`) : sa sortie n'arrive qu'en fin de flux.
 - **Tracez une exécution** : passez des callbacks dans la config —
   `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
   — chaque stade (modèle inclus) émet des événements Start/End/Error. Sans

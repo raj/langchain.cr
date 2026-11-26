@@ -558,6 +558,13 @@ module LangChain::Core
       second_call.join(" ").should match(/n'est pas un .*WeatherReport.* valide/)
     end
 
+    it "repair_attempts négatif → ArgumentError (plus de boucle infinie)" do
+      model = ScriptedChatModel.new([AIMessage.new("invalide")])
+      expect_raises(ArgumentError, /repair_attempts/) do
+        StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: -1)
+      end
+    end
+
     it "repair_attempts: 0 → échec immédiat" do
       model = ScriptedChatModel.new([AIMessage.new("je ne parle pas JSON")])
       structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 0)

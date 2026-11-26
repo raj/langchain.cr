@@ -34,7 +34,7 @@ model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: api_ke
 
 `OpenAIChatModel` est un `OpenAICompatibleChatModel` préconfiguré pour
 `https://api.openai.com/v1`. Sous le capot : un pool de connexions keep-alive,
-des retries automatiques sur les erreurs 429/5xx (`max_retries: 3` = jusqu'à
+des retries automatiques sur les erreurs 408/429/5xx/529 (`max_retries: 3` = jusqu'à
 3 nouvelles tentatives, soit 4 requêtes ; `Retry-After` respecté mais
 plafonné à 30 s) et des erreurs typées.
 

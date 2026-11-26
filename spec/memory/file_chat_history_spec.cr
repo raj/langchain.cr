@@ -53,6 +53,12 @@ module LangChain::Memory
         # corruption « de contenu » : JSON valide mais message sans rôle
         File.write(path, %([{"content": "sans rôle"}]))
         expect_raises(Errors::PersistenceError, /corrompu/) { FileChatHistory.new(path) }
+
+        # éléments non objets : PersistenceError typée (pas d'Exception brute)
+        File.write(path, %(["hello"]))
+        expect_raises(Errors::PersistenceError, /corrompu/) { FileChatHistory.new(path) }
+        File.write(path, %([1]))
+        expect_raises(Errors::PersistenceError, /corrompu/) { FileChatHistory.new(path) }
       ensure
         File.delete(path) if File.exists?(path)
       end

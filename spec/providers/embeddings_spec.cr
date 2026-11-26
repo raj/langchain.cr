@@ -158,4 +158,17 @@ module LangChain::Providers
       ollama.base_url.should eq("http://localhost:11434/v1")
     end
   end
+
+  describe "base_url avec chemin" do
+    it "préfixe /embeddings du chemin de base_url" do
+      server = StubLLMServer.new do |context|
+        context.response.print openai_embeddings_response([[0.1]])
+      end.start
+
+      embeddings = OpenAICompatibleEmbeddings.new("m", api_key: "t", base_url: server.base_url("/v1"))
+      embeddings.embed_query("x")
+      server.last_path.should eq("/v1/embeddings")
+      server.close
+    end
+  end
 end

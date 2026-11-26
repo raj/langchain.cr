@@ -125,7 +125,10 @@ otherwise).
 - Chains can be **streamed** too: `chain.stream(input) { |token| ... }`
   delivers the model's deltas as they arrive when the chain allows it
   (see tutorial 2, §6). The block is captured: `break` is not allowed in it
-  (use `next`, or raise an exception to stop).
+  (use `next`, or raise an exception to stop — the model stream is then
+  released cleanly). A link placed AFTER the parser (`... | parser |
+  lambda`) receives the full text, once (like `invoke`): its output only
+  arrives at the end of the stream.
 - **Trace an execution**: pass callbacks in the config —
   `RunnableConfig.new(callbacks: [Tracer.new.as(Core::CallbackHandler)])`
   — every stage (model included) emits Start/End/Error events. Without

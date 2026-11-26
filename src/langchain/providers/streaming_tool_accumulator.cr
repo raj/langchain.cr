@@ -47,19 +47,28 @@ module LangChain::Providers
     end
 
     def empty? : Bool
-      @ids.empty?
+      @ids.empty? && @names.empty? && @args.empty?
     end
 
-    # Appels complets triés par index (arguments `"{}"` si jamais fragmentné).
+    # Appels complets triés par index (arguments `"{}"` si jamais fragmentés).
+    # Un appel SANS nom est inexploitable : `MalformedResponseError` (et non
+    # une `KeyError` brute) ; un id manquant — certains endpoints
+    # compatibles l'omettent — est synthétisé (`call_<index>`).
     def to_tool_calls : Array(Core::ToolCall)
-      @ids.keys.sort.map do |index|
-        Core::ToolCall.new(@ids[index], @names[index], final_arguments(@args[index]?))
+      indexes = (@ids.keys + @names.keys + @args.keys).uniq.sort
+      indexes.map do |index|
+        name = @names[index]?
+        unless name
+          raise Errors::MalformedResponseError.new(
+            "tool_call streamé sans function.name (index #{index})", "")
+        end
+        Core::ToolCall.new(@ids[index]? || "call_#{index}", name, final_arguments(@args[index]?))
       end
     end
 
     private def final_arguments(builder : String::Builder?) : String
       args = builder.try(&.to_s)
-      args.nil? || args.empty? ? "{}" : args
+      args.nil? || args.blank? ? "{}" : args
     end
   end
 end

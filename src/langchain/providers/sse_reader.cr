@@ -52,9 +52,16 @@ module LangChain::Providers
       "overloaded_error"      => 529,
     }
 
-    # Lève l'erreur typée si `event` porte une erreur (objet `error`).
+    # Lève l'erreur typée si `event` porte une erreur : objet `error`
+    # (OpenAI, Anthropic) ou simple chaîne `{"error": "..."}` (serveurs de
+    # type Ollama natif, proxys) — ignorée, elle ferait passer une réponse
+    # tronquée pour un succès.
     def self.raise_if_error!(event : JSON::Any) : Nil
       return unless error = event["error"]?
+      return if error.raw.nil?
+      if message = error.as_s?
+        raise Errors::APIError.new(500, "Erreur en cours de flux : #{message}")
+      end
       details = error.as_h? || return
       type = details["type"]?.try(&.as_s?) || details["code"]?.try(&.as_s?)
       message = details["message"]?.try(&.as_s?) || error.to_json

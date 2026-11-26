@@ -142,14 +142,17 @@ module LangChain::Core
         end
       end
 
-      slots = Array(Output | Exception | Nil).new(items.size, nil)
+      # Résultat enveloppé dans un Tuple : `nil` marque une case non
+      # remplie SANS se confondre avec un résultat `nil` légitime (sortie
+      # nilable).
+      slots = Array(Tuple(Output | Exception)?).new(items.size, nil)
       items.size.times do
         idx, value = channel.receive
-        slots[idx] = value
+        slots[idx] = {value}
       end
 
       slots.map do |slot|
-        value = slot.not_nil!
+        value = slot.not_nil![0]
         raise value.as(Exception) if value.is_a?(Exception)
         value.as(Output)
       end

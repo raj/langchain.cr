@@ -120,8 +120,9 @@ module LangChain::Providers
 
           if tool_calls = delta["tool_calls"]?.try(&.as_a?)
             chunks = Array(Core::ToolCallChunk).new
-            tool_calls.each do |tc|
-              index = tc["index"].as_i
+            tool_calls.each_with_index do |tc, position|
+              # `index` absent (certains endpoints compatibles) : position.
+              index = tc["index"]?.try(&.as_i?) || position
               function = tc["function"]?
               id = tc["id"]?.try(&.as_s?)
               name = function.try(&.["name"]?).try(&.as_s?)
@@ -276,10 +277,13 @@ module LangChain::Providers
         unless id && name
           raise Errors::MalformedResponseError.new("tool_call sans id ou function.name", body)
         end
+        # Arguments vides (`""`, outil sans paramètre) → `"{}"`, comme le
+        # chemin streaming : `from_json("")` échouerait.
+        arguments = tc["function"]["arguments"]?.try(&.as_s?)
         Core::ToolCall.new(
           id: id,
           name: name,
-          arguments: tc["function"]["arguments"]?.try(&.as_s?) || "{}"
+          arguments: arguments.nil? || arguments.blank? ? "{}" : arguments
         )
       end
       usage = data["usage"]?.try { |u| parse_usage(u) if u.as_h? }

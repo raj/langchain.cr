@@ -121,20 +121,46 @@ module LangChain::Core
     #   d'entrée `AIMessage`, par agrégation), les tokens passent en direct
     #   à travers un canal : `(prompt | model | parser).stream` livre les
     #   deltas du modèle, parsés au fil de l'eau.
-    # - Repli : chaque étape streame aussi bien qu'elle le peut (repli
-    #   universel de `Runnable#stream_into` — une émission par étape), pour
-    #   toute composition (retriever, lambda, chaîne finissant par un
-    #   modèle, ...).
+    # - Repli : `first` streame, puis `second` reçoit la valeur COMPLÈTE de
+    #   `first` — UNE fois, comme `invoke`. Les émissions multiples de
+    #   `first` (deltas `String` d'un `StringOutputParser` amont) sont
+    #   agrégées (concaténées ; sinon, la dernière valeur) : sans cela, un
+    #   maillon aval s'exécutait UNE FOIS PAR TOKEN (`... | parser |
+    #   to_prompt | model2` : N appels payants ; `| size` : `[1, 1, 1]`).
+    #   Contrepartie (comme LangChain.py pour une lambda) : la sortie d'un
+    #   maillon aval sans sémantique delta n'est livrée qu'en fin de flux.
     def stream_into(input : Input, config : RunnableConfig?, sink : Proc(Output, Nil)) : Nil
       if @first_producer && @second_consumer
-        @second_consume.call(@first_chunks.call(input, config), config, sink)
+        channel = @first_chunks.call(input, config)
+        begin
+          @second_consume.call(channel, config, sink)
+        ensure
+          # Consommateur interrompu (exception du puits) : fermer le canal
+          # libère le producteur — sinon sa fiber reste bloquée en
+          # émission avec une connexion HTTP du pool.
+          channel.close
+        end
       else
-        second_stream = @second_stream
+        emissions = [] of Middle
         @first_stream.call(input, config, ->(middle : Middle) do
-          second_stream.call(middle, config, sink)
+          emissions << middle
           nil
         end)
+        return if emissions.empty?
+        @second_stream.call(aggregate(emissions), config, sink)
       end
+    end
+
+    # Valeur complète de `first` à partir de ses émissions : concaténation
+    # pour des deltas `String`, sinon la dernière (les autres maillons
+    # n'émettent qu'une fois).
+    private def aggregate(emissions : Array(Middle)) : Middle
+      return emissions.first if emissions.size == 1
+      {% if Middle == ::String %}
+        emissions.join
+      {% else %}
+        emissions.last
+      {% end %}
     end
 
     # Une chaîne produit des fragments ssi son DERNIER maillon en produit
@@ -177,7 +203,12 @@ module LangChain::Core
     def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
                      sink : Proc(Output, Nil)) : Nil
       {% if Input == ::LangChain::Core::AIMessage %}
-        stream_into(drain(channel).to_message, config, sink)
+        message = begin
+          drain(channel)
+        ensure
+          channel.close
+        end
+        stream_into(message.to_message, config, sink)
       {% else %}
         raise NotImplementedError.new(
           "#{self.class} ne consomme pas de flux de fragments (entrée non AIMessage)")

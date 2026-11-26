@@ -147,6 +147,29 @@ module LangChain::Core
       source["required"].as_a.map(&.as_s).should eq(["url"])
     end
 
+    it "parcourt $defs, definitions, anyOf/oneOf/allOf et les types [\"object\", \"null\"]" do
+      # Revue : les objets imbriqués hors properties/items restaient non
+      # stricts — refus OpenAI (additionalProperties must be false).
+      schema = JSON.parse(%({
+        "type": "object",
+        "properties": {
+          "home": {"$ref": "#/$defs/Address"},
+          "extra": {"type": ["object", "null"], "properties": {"note": {"type": "string"}}},
+          "either": {"anyOf": [{"type": "object", "properties": {"a": {"type": "string"}}}, {"type": "null"}]}
+        },
+        "$defs": {"Address": {"type": "object", "properties": {"city": {"type": "string"}}}},
+        "definitions": {"Legacy": {"type": "object", "properties": {"x": {"type": "integer"}}}}
+      }))
+
+      strict = JsonSchemaStrictifier.strictify(schema)
+      strict["$defs"]["Address"]["additionalProperties"].as_bool.should be_false
+      strict["$defs"]["Address"]["required"].as_a.map(&.as_s).should eq(["city"])
+      strict["definitions"]["Legacy"]["additionalProperties"].as_bool.should be_false
+      strict["properties"]["extra"]["additionalProperties"].as_bool.should be_false
+      strict["properties"]["either"]["anyOf"][0]["additionalProperties"].as_bool.should be_false
+      strict["properties"]["either"]["anyOf"][1].should eq(JSON.parse(%({"type": "null"})))
+    end
+
     it "ne touche pas les nœuds non-objets ni les objets sans propriétés" do
       schema = JSON.parse(%({"type": "string"}))
       JsonSchemaStrictifier.strictify(schema).should eq(schema)

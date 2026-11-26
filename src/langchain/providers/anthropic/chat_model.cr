@@ -62,10 +62,9 @@ module LangChain::Providers
     # Retourne une copie liée aux outils donnés (le modèle d'origine est inchangé).
     # Normalisation : cf. OpenAICompatibleChatModel#bind_tools.
     #
-    # `tool_choice` contrôle la politique d'appel (cf. `Core::ToolChoice`).
-    # Cas particulier : `ToolChoice.none` — l'API Anthropic n'a pas
-    # d'équivalent, les outils sont alors OMIS du payload (le modèle ne
-    # les voit tout simplement pas).
+    # `tool_choice` contrôle la politique d'appel (cf. `Core::ToolChoice`) ;
+    # `ToolChoice.none` → `{"type":"none"}`, outils conservés (requis dès
+    # que la conversation contient des blocs tool_use / tool_result).
     def bind_tools(tools : Array(Core::Tool), tool_choice : Core::ToolChoice? = nil) : Core::BaseChatModel
       clone_model = self.dup
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
@@ -198,7 +197,12 @@ module LangChain::Providers
         when Core::HumanMessage
           conversation << message_entry("user", [text_block(message.content)])
         when Core::AIMessage
-          conversation << message_entry("assistant", assistant_blocks(message))
+          # Réponse vide (ni texte ni outil — Claude peut finir un tour sans
+          # contenu) : un bloc texte vide est rejeté (400 « text content
+          # blocks must be non-empty »). Le message est omis ; l'API
+          # fusionne les tours consécutifs de même rôle.
+          blocks = assistant_blocks(message)
+          conversation << message_entry("assistant", blocks) unless blocks.empty?
         end
       end
       flush_tool_results!(conversation, pending_results)
@@ -222,9 +226,6 @@ module LangChain::Providers
       message.tool_calls.try &.each do |tc|
         blocks << tool_use_block(tc)
       end
-      # Revue : l'API Anthropic rejette un tableau de blocs vide —
-      # on émet au minimum un bloc texte (même vide).
-      blocks << text_block("") if blocks.empty?
       blocks
     end
 

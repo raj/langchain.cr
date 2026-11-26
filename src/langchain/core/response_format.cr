@@ -106,9 +106,12 @@ module LangChain::Core
   #   `additionalProperties: false` ;
   # - `required` est complété avec TOUTES les clés de `properties`.
   #
-  # Le parcours est récursif (`properties`, `items`). Conséquence assumée :
-  # les champs nilables/défaut du générateur `WithJsonSchema` deviennent
-  # obligatoires (ils ne s'expriment pas en union `type: [T, "null"]`).
+  # Le parcours est récursif : `properties`, `items`, définitions
+  # réutilisables (`$defs`, `definitions` — cibles des `$ref`) et
+  # combinateurs (`anyOf`, `oneOf`, `allOf`) ; un nœud dont le `type` est
+  # une union contenant `"object"` (`["object", "null"]`) est traité comme
+  # un objet. L'optionnalité des champs reste exprimée par les unions
+  # `type: [T, "null"]` que génère `WithJsonSchema` en mode strict.
   module JsonSchemaStrictifier
     def self.strictify(schema : JSON::Any) : JSON::Any
       transform(schema)
@@ -122,7 +125,19 @@ module LangChain::Core
         if items = hash["items"]?
           hash["items"] = transform(items)
         end
-        if hash["type"]?.try(&.as_s?) == "object"
+        # définitions nommées (cibles de `$ref`)
+        {"$defs", "definitions"}.each do |key|
+          if defs = hash[key]?.try(&.as_h?)
+            hash[key] = JSON::Any.new(defs.map { |name, sub| {name, transform(sub)} }.to_h)
+          end
+        end
+        # combinateurs : chaque branche est un schéma à part entière
+        {"anyOf", "oneOf", "allOf"}.each do |key|
+          if branches = hash[key]?.try(&.as_a?)
+            hash[key] = JSON::Any.new(branches.map { |branch| transform(branch) })
+          end
+        end
+        if object_type?(hash["type"]?)
           if properties = hash["properties"]?.try(&.as_h?)
             hash["properties"] = JSON::Any.new(
               properties.map { |key, sub| {key, transform(sub)} }.to_h
@@ -136,6 +151,16 @@ module LangChain::Core
         JSON::Any.new(hash)
       else
         node
+      end
+    end
+
+    # `"object"` ou union de types contenant `"object"`.
+    private def self.object_type?(type : JSON::Any?) : Bool
+      return false unless type
+      if name = type.as_s?
+        name == "object"
+      else
+        !!type.as_a?.try(&.any? { |member| member.as_s? == "object" })
       end
     end
 

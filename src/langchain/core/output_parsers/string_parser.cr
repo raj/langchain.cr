@@ -14,6 +14,10 @@ module LangChain::Core
         content = chunk.content
         sink.call(content) unless content.empty?
       end
+    ensure
+      # Puits interrompu (exception) : fermer libère la fiber productrice
+      # (cf. `BaseChatModel#stream_channel`) et sa connexion HTTP.
+      channel.close
     end
   end
 end

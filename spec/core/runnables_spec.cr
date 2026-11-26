@@ -26,6 +26,33 @@ class ToolStreamModel < LangChain::Core::BaseChatModel
   end
 end
 
+# Modèle à flux LONG (bien plus que le buffer du canal) signalant la fin de
+# sa fiber productrice — specs de l'interruption d'un stream.
+class LongStreamModel < LangChain::Core::BaseChatModel
+  getter finished = Channel(Nil).new(1)
+
+  def invoke(input : LangChain::Core::PromptValue,
+             config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
+    LangChain::Core::AIMessage.new("x")
+  end
+
+  def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
+             &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
+    200.times { |i| yield LangChain::Core::AIMessageChunk.new("t#{i} ") }
+    LangChain::Core::AIMessage.new("fin")
+  ensure
+    @finished.send(nil)
+  end
+
+  def bind_tools(tools : Array(LangChain::Core::Tool),
+                 tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
+    self
+  end
+end
+
+class StopStream < Exception
+end
+
 # Runnable qui trace la config reçue.
 class ConfigSpy
   include LangChain::Core::Runnable(Int32, String)
@@ -142,6 +169,12 @@ describe LangChain::Core::Runnable do
       expect_raises(BoomError, /entrée 2/) do
         flaky.batch([1, 2, 3])
       end
+    end
+
+    it "accepte des résultats nil légitimes (sortie nilable)" do
+      # Revue : nil servait aussi de marqueur « case vide » → NilAssertionError.
+      runnable = LangChain::Core::LambdaRunnable(String, String?).new { |s| s.empty? ? nil : s }
+      runnable.batch(["", "a", ""]).should eq([nil, "a", nil])
     end
 
     it "rejette max_concurrency < 1 au lieu de bloquer indéfiniment" do
@@ -284,6 +317,40 @@ describe LangChain::Core::Runnable do
       chunks.last.usage.try(&.total_tokens).should eq(7)
       chunks.last.content.should eq("")
       chunks.reduce { |a, b| a + b }.to_message.tool_calls.not_nil!.size.should eq(1)
+    end
+
+    it "repli : un maillon aval reçoit la valeur COMPLÈTE, une seule fois" do
+      # Revue : après un StringOutputParser (deltas), le maillon aval
+      # s'exécutait une fois PAR TOKEN (`| size` → [3, 4, 2]).
+      calls = 0
+      size = LangChain::Core::LambdaRunnable(String, Int32).new do |text|
+        calls += 1
+        text.size
+      end
+      chain = (StreamScriptedModel.new | LangChain::Core::StringOutputParser.new) | size
+      prompt = LangChain::Core::StringPromptValue.new("q")
+
+      received = [] of Int32
+      chain.stream(prompt) { |n| received << n }
+      received.should eq(["Bonjour !".size])
+      calls.should eq(1)
+      chain.invoke(prompt).should eq(received.first)
+    end
+
+    it "interrompre un stream par exception libère la fiber productrice" do
+      # Revue : le canal n'était jamais fermé — producteur bloqué à vie en
+      # émission (avec, pour un vrai modèle, une connexion HTTP du pool).
+      model = LongStreamModel.new
+      chain = model | LangChain::Core::StringOutputParser.new
+
+      expect_raises(StopStream) do
+        chain.stream(LangChain::Core::StringPromptValue.new("q")) { |_| raise StopStream.new }
+      end
+      select
+      when model.finished.receive
+      when timeout(2.seconds)
+        fail "fiber productrice toujours bloquée après l'interruption"
+      end
     end
 
     it "chaîne HOMOGÈNE (String → String) : se streame (plus de récursion d'inlining)" do

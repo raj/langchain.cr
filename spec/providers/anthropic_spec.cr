@@ -427,4 +427,35 @@ module LangChain::Providers
       server.close
     end
   end
+
+  describe "revue approfondie" do
+    it "préfixe /v1/messages du chemin de base_url (proxy)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url("/proxy/anthropic"))
+      model.invoke([Core::HumanMessage.new("x")] of Core::Message)
+      server.last_path.should eq("/proxy/anthropic/v1/messages")
+      server.close
+    end
+
+    it "omet un AIMessage vide (bloc texte vide rejeté par l'API)" do
+      server = StubLLMServer.new do |context|
+        context.response.print anthropic_completion
+      end.start
+
+      model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
+      model.invoke([
+        Core::HumanMessage.new("a"),
+        Core::AIMessage.new(""),
+        Core::HumanMessage.new("b"),
+      ] of Core::Message)
+
+      messages = JSON.parse(server.last_body)["messages"].as_a
+      messages.map(&.["role"].as_s).should eq(["user", "user"])
+      messages.flat_map(&.["content"].as_a).none? { |block| block["text"]?.try(&.as_s) == "" }.should be_true
+      server.close
+    end
+  end
 end

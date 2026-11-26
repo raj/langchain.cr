@@ -1695,6 +1695,9 @@ end
 | LCEL | Traçage sans coût hors callbacks (`inspect` paresseux) ; `batch` rejette `max_concurrency < 1`. |
 | LCEL — streaming | Puits `Proc` (`stream_into` / `consume_into`) au lieu de blocs à `yield` : chaînes homogènes streamables ; `break` interdit dans `stream` LCEL. Le message agrégé d'une chaîne consommatrice garde `tool_calls` et `usage`. |
 | LCEL — `Chain` | Maillons capturés en `Proc` typés à la construction (bug de dispatch virtuel de Crystal 1.18 sur ivars typées par module). |
+| LCEL — repli | Un maillon aval sans sémantique delta reçoit la valeur COMPLÈTE de l'amont (deltas `String` concaténés), une fois ; un consommateur interrompu (exception) ferme le canal — producteur et connexion HTTP libérés. |
+| Transport | Le chemin de `base_url` (`/v1`, `/api/v1`) préfixe chaque requête ; retries étendus à 408 et 529. |
+| Robustesse | Erreur SSE en simple chaîne levée ; `AIMessage` vide omis côté Anthropic ; `tool_call` streamé sans `index`/`id` toléré, sans nom → `MalformedResponseError` ; arguments vides → `"{}"` ; `batch` à sortie nilable ; `repair_attempts` < 0 rejeté ; strictifier récursif sur `$defs`/`definitions`/`anyOf`/`oneOf`/`allOf`. |
 
 ---
 

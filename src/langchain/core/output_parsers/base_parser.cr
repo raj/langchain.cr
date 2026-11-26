@@ -27,7 +27,11 @@ module LangChain::Core
     # les deltas déjà émis chez le consommateur restent valides.
     def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
                      sink : Proc(T, Nil)) : Nil
-      aggregated = drain(channel)
+      aggregated = begin
+        drain(channel)
+      ensure
+        channel.close # interruption : libère le producteur
+      end
       sink.call(parse(aggregated.content))
     end
 
