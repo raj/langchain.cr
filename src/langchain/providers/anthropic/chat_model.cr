@@ -131,12 +131,12 @@ module LangChain::Providers
             id = content_block["id"].as_s
             name = content_block["name"].as_s
             tool_acc.start(index, id, name)
-            yield Core::AIMessageChunk.new("", [Core::ToolCallChunk.new(
+            block.call(Core::AIMessageChunk.new("", [Core::ToolCallChunk.new(
               index: index,
               id: id,
               name: name,
               arguments_delta: ""
-            )])
+            )]))
           when "content_block_delta"
             delta = event["delta"]
             case delta["type"]?.try(&.as_s?)
@@ -144,18 +144,18 @@ module LangChain::Providers
               text = delta["text"]?.try(&.as_s?).to_s
               unless text.empty?
                 full_content << text
-                yield Core::AIMessageChunk.new(text)
+                block.call(Core::AIMessageChunk.new(text))
               end
             when "input_json_delta"
               index = event["index"].as_i
               partial = delta["partial_json"]?.try(&.as_s?).to_s
               tool_acc.append_arguments(index, partial)
-              yield Core::AIMessageChunk.new("", [Core::ToolCallChunk.new(
+              block.call(Core::AIMessageChunk.new("", [Core::ToolCallChunk.new(
                 index: index,
                 id: tool_acc.id?(index),
                 name: tool_acc.name?(index),
                 arguments_delta: partial
-              )])
+              )]))
             end
           end
         end

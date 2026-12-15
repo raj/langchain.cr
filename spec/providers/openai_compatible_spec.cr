@@ -595,7 +595,11 @@ module LangChain::Providers
       spawn do
         completed = 0
         10.times do
-          model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| break }
+          begin
+            model.stream([Core::HumanMessage.new("x")] of Core::Message) { |_| raise "abandon" }
+          rescue
+            # abandoned on purpose: the pool connection must be returned
+          end
           completed += 1
         end
         # the pool remains fully usable after the abandons

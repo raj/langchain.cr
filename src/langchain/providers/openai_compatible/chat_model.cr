@@ -114,7 +114,7 @@ module LangChain::Providers
           if text = delta["content"]?.try(&.as_s?)
             unless text.empty?
               full_content << text
-              yield Core::AIMessageChunk.new(text)
+              block.call(Core::AIMessageChunk.new(text))
             end
           end
 
@@ -135,7 +135,7 @@ module LangChain::Providers
                 arguments_delta: arguments_delta
               )
             end
-            yield Core::AIMessageChunk.new("", chunks) unless chunks.empty?
+            block.call(Core::AIMessageChunk.new("", chunks)) unless chunks.empty?
           end
         end
       end
