@@ -1,12 +1,12 @@
 module LangChain::Agents
-  # État d'exécution d'un agent au cours de sa boucle de raisonnement (ReAct).
+  # Execution state of an agent during its reasoning loop (ReAct).
   class AgentState
     property messages : Array(Core::Message)
     property iteration : Int32
     property max_iterations : Int32
     property extra : Hash(String, JSON::Any)
-    # Configuration d'exécution du run (`tags`, `metadata`, `timeout`...) —
-    # accessible aux middlewares pour le traçage.
+    # Run configuration (`tags`, `metadata`, `timeout`...) —
+    # accessible to middlewares for tracing.
     property config : Core::RunnableConfig?
 
     def initialize(

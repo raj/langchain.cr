@@ -1,19 +1,19 @@
 module LangChain::Core
-  # Rôle d'un message dans une conversation.
+  # Role of a message in a conversation.
   enum MessageRole
     System
     User
     Assistant
     Tool
 
-    # Forme sérialisée minuscule (`"system"`, `"user"`, ...), utilisée par les
-    # APIs de fournisseurs (OpenAI, Anthropic, Ollama) et par la fabrique
-    # polymorphe `Message.parse`.
+    # Lowercase serialized form (`"system"`, `"user"`, ...), used by the
+    # provider APIs (OpenAI, Anthropic, Ollama) and by the polymorphic
+    # `Message.parse` factory.
     def to_s : String
       super.downcase
     end
 
-    # Relit un rôle depuis sa forme sérialisée.
+    # Reads a role back from its serialized form.
     def self.from_s(value : String) : MessageRole
       parse(value.capitalize)
     end

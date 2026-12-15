@@ -1,6 +1,6 @@
 module LangChain::Providers
   module OpenAICompatible
-    # Transport authentifié « Bearer » pour les endpoints compatibles OpenAI
+    # Authenticated "Bearer" transport for endpoints compatible with OpenAI
     # (OpenAI, DeepSeek, Groq, OpenRouter, vLLM, Ollama `/v1`, ...).
     class Client
       getter pool : ClientPool
@@ -15,8 +15,8 @@ module LangChain::Providers
         raise Errors::AuthenticationError.new(ex.status_code, "#{ex.message}#{auth_hint}")
       end
 
-      # Bloc transmis par `yield` pour autoriser le forwarding du `yield`
-      # des providers à travers cette couche.
+      # Block passed via `yield` to allow forwarding of the providers'
+      # `yield` through this layer.
       def post_stream(path : String, body : String, timeout : Time::Span? = nil,
                       & : HTTP::Client::Response -> T) forall T
         pool.post_stream(path, body, headers, timeout: timeout) { |response| yield response }
@@ -31,12 +31,12 @@ module LangChain::Providers
         headers
       end
 
-      # Un 401 avec une clé VIDE est presque toujours une variable
-      # d'environnement oubliée — enrichir le message évite la confusion
-      # avec une clé révoquée.
+      # A 401 with an EMPTY key is almost always a forgotten environment
+      # variable — enriching the message avoids confusion
+      # with a revoked key.
       private def auth_hint : String
         if @api_key.empty?
-          " — aucune clé d'API fournie : définissez OPENAI_API_KEY ou passez api_key: à l'initialisation"
+          " — no API key provided: set OPENAI_API_KEY or pass api_key: at initialization"
         else
           ""
         end

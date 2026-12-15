@@ -1,4 +1,11 @@
-/docs/
+# Generated API documentation (`crystal docs`) — hand-written docs: docs/tutorials/
+/docs/*.html
+/docs/*.json
+/docs/*.js
+/docs/css/
+/docs/js/
+/docs/LangChain/
+/docs/Langchain/
 /lib/
 /bin/
 /.shards/
@@ -10,3 +17,8 @@
 
 # Binaire compilé (crystal build src/... -o langchain)
 /langchain
+
+# Secrets locaux (clés API — .env à la racine du dépôt, cf. exemples)
+/.env
+.env.*
+!.env.example

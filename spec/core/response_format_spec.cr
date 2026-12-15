@@ -9,19 +9,19 @@ module SpecNamespace
   end
 end
 
-# Type d'essai adossé à WithJsonSchema (schéma imbriqué + nilable + défaut).
+# Test type backed by WithJsonSchema (nested schema + nilable + default).
 struct ForecastArgs
   include JSON::Serializable
   include LangChain::Core::WithJsonSchema
 
   getter city : String
   getter temp : Int32
-  @[JSON::Field(description: "Unité (défaut Celsius)")]
+  @[JSON::Field(description: "Unit (default Celsius)")]
   getter unit : String = "C"
   getter comment : String?
 end
 
-# Objet imbriqué nilable (pour omission_form).
+# Nilable nested object (for omission_form).
 struct DeliveryAddress
   include JSON::Serializable
   include LangChain::Core::WithJsonSchema
@@ -39,68 +39,68 @@ end
 
 module LangChain::Core
   describe ResponseFormat do
-    it "expose les constructeurs ergonomiques" do
+    it "exposes the ergonomic constructors" do
       ResponseFormat.text.text?.should be_true
       ResponseFormat.json_object.json_object?.should be_true
 
       schema = JSON.parse(%({"type": "object"}))
-      format = ResponseFormat.json_schema(schema, name: "meteo", strict: false)
+      format = ResponseFormat.json_schema(schema, name: "weather", strict: false)
       format.json_schema?.should be_true
       format.schema.should eq(schema)
-      format.schema_name.should eq("meteo")
+      format.schema_name.should eq("weather")
       format.strict.should be_false
     end
 
-    it "défaut : nom 'response' et strict true" do
+    it "default: name 'response' and strict true" do
       format = ResponseFormat.json_schema(JSON.parse(%({"type": "object"})))
       format.schema_name.should eq("response")
       format.strict.should be_true
     end
 
-    it "rejette JsonSchema sans schéma" do
-      expect_raises(ArgumentError, /exige un schéma/) do
+    it "rejects JsonSchema without a schema" do
+      expect_raises(ArgumentError, /requires a schema/) do
         ResponseFormat.new(ResponseFormat::Kind::JsonSchema)
       end
     end
 
-    it "possède l'égalité structurelle" do
+    it "has structural equality" do
       ResponseFormat.json_object.should eq(ResponseFormat.json_object)
       ResponseFormat.json_object.should_not eq(ResponseFormat.text)
     end
 
-    it "ResponseFormat.for tire le schéma d'un type WithJsonSchema" do
+    it "ResponseFormat.for pulls the schema from a WithJsonSchema type" do
       format = ResponseFormat.for(ForecastArgs)
       format.schema_name.should eq("forecast_args")
       format.schema.not_nil!["properties"]["city"]["type"].as_s.should eq("string")
-      # strict par défaut
+      # strict by default
       format.strict.should be_true
     end
 
-    it "ResponseFormat.for : nom de schéma conforme pour un type namespacé" do
-      # Revue : `my_app::weather` est refusé (OpenAI : ^[a-zA-Z0-9_-]{1,64}$).
+    it "ResponseFormat.for: schema name conforms for a namespaced type" do
+      # Review: `my_app::weather` is rejected (OpenAI: ^[a-zA-Z0-9_-]{1,64}$).
       ResponseFormat.for(SpecNamespace::NestedReport).schema_name.should eq("spec_namespace_nested_report")
       ResponseFormat.sanitize_schema_name("my_app::box(int32, string)").should eq("my_app_box_int32_string")
       ResponseFormat.sanitize_schema_name("a" * 80).size.should eq(64)
       ResponseFormat.sanitize_schema_name("::").should eq("response")
     end
 
-    it "ResponseFormat.for génère en mode strict : nilables en union null" do
+    it "ResponseFormat.for generates in strict mode: nilables as null union" do
       schema = ResponseFormat.for(ForecastArgs).schema.not_nil!
-      # comment : String? → union null + requis
+      # comment: String? → null union + required
       schema["properties"]["comment"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
       schema["required"].as_a.map(&.as_s).should contain("comment")
-      # unit : String = "C" (défaut) → union null ; city (pur) → type concret
+      # unit: String = "C" (default) → null union; city (plain) → concrete type
       schema["properties"]["unit"]["type"].as_a.map(&.as_s).should eq(["string", "null"])
       schema["properties"]["city"]["type"].as_s.should eq("string")
     end
 
-    it "ResponseFormat.for strict: false génère le schéma non strict" do
+    it "ResponseFormat.for with strict: false generates the non-strict schema" do
       schema = ResponseFormat.for(ForecastArgs, strict: false).schema.not_nil!
       schema["additionalProperties"]?.should be_nil
       schema["required"].as_a.map(&.as_s).should eq(["city", "temp"])
     end
 
-    it "strictify est idempotent sur un schéma déjà strict" do
+    it "strictify is idempotent on an already-strict schema" do
       strict_schema = ResponseFormat.for(ForecastArgs).schema.not_nil!
       JsonSchemaStrictifier.strictify(strict_schema)
         .should eq(ResponseFormat.for(ForecastArgs).schema.not_nil!)
@@ -108,7 +108,7 @@ module LangChain::Core
   end
 
   describe JsonSchemaStrictifier do
-    it "rend les objets stricts (additionalProperties:false + required complet)" do
+    it "makes objects strict (additionalProperties:false + full required)" do
       schema = JSON.parse(%({
         "type": "object",
         "properties": {
@@ -123,7 +123,7 @@ module LangChain::Core
       strict["required"].as_a.map(&.as_s).should eq(["city", "temp"])
     end
 
-    it "parcourt récursivement propriétés et items imbriqués" do
+    it "recursively walks nested properties and items" do
       schema = JSON.parse(%({
         "type": "object",
         "properties": {
@@ -147,9 +147,9 @@ module LangChain::Core
       source["required"].as_a.map(&.as_s).should eq(["url"])
     end
 
-    it "parcourt $defs, definitions, anyOf/oneOf/allOf et les types [\"object\", \"null\"]" do
-      # Revue : les objets imbriqués hors properties/items restaient non
-      # stricts — refus OpenAI (additionalProperties must be false).
+    it "walks $defs, definitions, anyOf/oneOf/allOf and [\"object\", \"null\"] types" do
+      # Review: nested objects outside properties/items remained non-
+      # strict — OpenAI rejects them (additionalProperties must be false).
       schema = JSON.parse(%({
         "type": "object",
         "properties": {
@@ -170,7 +170,7 @@ module LangChain::Core
       strict["properties"]["either"]["anyOf"][1].should eq(JSON.parse(%({"type": "null"})))
     end
 
-    it "ne touche pas les nœuds non-objets ni les objets sans propriétés" do
+    it "does not touch non-object nodes or objects without properties" do
       schema = JSON.parse(%({"type": "string"}))
       JsonSchemaStrictifier.strictify(schema).should eq(schema)
 
@@ -180,20 +180,20 @@ module LangChain::Core
   end
 
   describe "JsonSchemaStrictifier.omission_form" do
-    it "convertit la forme strict en forme à omission (required partiel, sans unions)" do
+    it "converts the strict form to the omission form (partial required, no unions)" do
       strict = ResponseFormat.for(ForecastArgs).schema.not_nil!
       omission = JsonSchemaStrictifier.omission_form(strict)
 
-      # unions → type simple
+      # unions → plain type
       omission["properties"]["comment"]["type"].as_s.should eq("string")
       omission["properties"]["unit"]["type"].as_s.should eq("string")
-      # required partiel : seuls les champs purs (nilable/défaut sortis)
+      # partial required: only plain fields (nilable/default removed)
       omission["required"].as_a.map(&.as_s).should eq(["city", "temp"])
-      # additionalProperties conservé
+      # additionalProperties preserved
       omission["additionalProperties"].as_bool.should be_false
     end
 
-    it "sur un schéma brut : ajoute seulement additionalProperties" do
+    it "on a raw schema: only adds additionalProperties" do
       raw = JSON.parse(%({
         "type": "object",
         "properties": {"a": {"type": "string"}, "b": {"type": "integer"}},
@@ -206,7 +206,7 @@ module LangChain::Core
       result["properties"]["a"]["type"].as_s.should eq("string")
     end
 
-    it "traite les objets imbriqués nilables (union → object + additionalProperties)" do
+    it "handles nilable nested objects (union → object + additionalProperties)" do
       strict = DeliveryArgs.json_schema(strict: true)
       omission = JsonSchemaStrictifier.omission_form(strict)
 

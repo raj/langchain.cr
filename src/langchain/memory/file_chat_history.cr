@@ -1,46 +1,46 @@
 require "json"
 
 module LangChain::Memory
-  # Historique de conversation persisté dans un fichier JSON — source de
-  # vérité unique, réécriture ATOMIQUE à chaque mutation.
+  # Conversation history persisted in a JSON file — single
+  # source of truth, ATOMIC rewrite on every mutation.
   #
   # ```
-  # history = FileChatHistory.new("chat.json") # charge si présent
-  # history.add_user_message("Bonjour")        # persiste immédiatement
-  # # ... redémarrage du process ...
-  # history = FileChatHistory.new("chat.json") # retrouve tout
+  # history = FileChatHistory.new("chat.json") # loads if present
+  # history.add_user_message("Hello")          # persists immediately
+  # # ... process restart ...
+  # history = FileChatHistory.new("chat.json") # recovers everything
   # ```
   #
-  # ## Sémantique
-  # - fichier ABSENT à la construction → historique vide (premier
-  #   lancement légitime, aucune erreur) ;
-  # - fichier CORROMPU → `Errors::PersistenceError` portant le chemin —
-  #   aucune perte de données silencieuse ;
-  # - `window : Int32?` — le fichier garde TOUT, `messages` n'expose que
-  #   les `window` derniers (persister large, consommer étroit) ;
-  # - `clear` vide les messages ET réécrit `[]` dans le fichier ;
-  # - TRANSACTIONNEL : une mutation dont l'écriture échoue
-  #   (`PersistenceError`) n'est pas appliquée en mémoire non plus — la
-  #   mémoire reflète toujours le fichier ;
-  # - `to_json` exporte l'historique COMPLET (pas la vue fenêtrée) :
-  #   `from_json(to_json)` est sans perte ;
-  # - écriture atomique (temporaire + `File.rename`, atomique sur POSIX
-  #   même système de fichiers) : un crash en pleine écriture ne corrompt
-  #   jamais le fichier précédent ;
-  # - sûreté multi-fibers (mutex) ; usage INTER-processus non garanti
-  #   (aucun verrou fichier).
+  # ## Semantics
+  # - MISSING file at construction → empty history (legitimate first
+  #   launch, no error);
+  # - CORRUPTED file → `Errors::PersistenceError` carrying the path —
+  #   no silent data loss;
+  # - `window : Int32?` — the file keeps EVERYTHING, `messages` exposes only
+  #   the last `window` messages (persist wide, consume narrow);
+  # - `clear` empties the messages AND rewrites `[]` to the file;
+  # - TRANSACTIONAL: a mutation whose write fails
+  #   (`PersistenceError`) is not applied in memory either — memory
+  #   always reflects the file;
+  # - `to_json` exports the FULL history (not the windowed view):
+  #   `from_json(to_json)` is lossless;
+  # - atomic write (temporary + `File.rename`, atomic on POSIX
+  #   same filesystem): a crash mid-write never corrupts
+  #   the previous file;
+  # - multi-fiber safety (mutex); INTER-process usage not guaranteed
+  #   (no file lock).
   #
-  # ## Non-objectifs
-  # Variantes SQLite/Redis (shards compagnons sur ce même pattern),
-  # multi-sessions par fichier, format JSONL append (le fenêtrage et
-  # `clear` imposeraient de toute façon des réécritures, et le format
-  # tableau unique réutilise tel quel le round-trip JSON polymorphe).
+  # ## Non-goals
+  # SQLite/Redis variants (companion shards on this same pattern),
+  # multi-session per file, append JSONL format (windowing and
+  # `clear` would require rewrites anyway, and the single-array
+  # format reuses the polymorphic JSON round-trip as-is).
   class FileChatHistory < BaseChatHistory
     @messages : Array(Core::Message)
     @mutex = Mutex.new
 
-    # Compteur de temporaires (unicité intra-processus ; le pid isole
-    # les process concurrents — usage inter-processus non garanti).
+    # Temporary counter (uniqueness within a process; the pid isolates
+    # concurrent processes — inter-process usage not guaranteed).
     TMP_COUNTER = Atomic(UInt64).new(0)
 
     getter path : String
@@ -49,15 +49,15 @@ module LangChain::Memory
     def initialize(@path : String, @window : Int32? = nil)
       if window = @window
         if window < 1
-          raise ArgumentError.new("window doit être au moins égal à 1 (reçu : #{window})")
+          raise ArgumentError.new("window must be at least 1 (got: #{window})")
         end
       end
       @messages = load
     end
 
-    # Vue fenêtrée si `window` est configuré — le fichier, lui, garde tout.
-    # Retourne une COPIE lue sous verrou : l'appelant ne peut ni muter
-    # l'état interne (non persisté) ni observer une mutation concurrente.
+    # Windowed view if `window` is configured — the file keeps everything.
+    # Returns a COPY read under lock: the caller can neither mutate
+    # internal state (unpersisted) nor observe a concurrent mutation.
     def messages : Array(Core::Message)
       @mutex.synchronize do
         if window = @window
@@ -72,21 +72,21 @@ module LangChain::Memory
       commit { |current| current + [message] }
     end
 
-    # Ajout groupé : UNE seule réécriture du fichier (et non une par message).
+    # Bulk add: ONE single file rewrite (not one per message).
     def add_messages(msgs : Array(Core::Message)) : Nil
       commit { |current| current + msgs }
     end
 
-    # Export de l'historique COMPLET (le contrat de base sérialise
-    # `messages`, ici fenêtré) : `from_json(to_json)` ne perd rien.
+    # Export of the FULL history (the base contract serializes
+    # `messages`, here windowed): `from_json(to_json)` loses nothing.
     def to_json : String
       @mutex.synchronize { @messages.to_json }
     end
 
-    # Remplace la conversation en UNE écriture atomique : un échec (JSON
-    # invalide, disque plein) laisse l'historique précédent intact, au lieu
-    # du `clear` + N `add_message` (N réécritures, état partiel en cas de
-    # crash) du contrat de base.
+    # Replaces the conversation in ONE atomic write: a failure (invalid JSON,
+    # full disk) leaves the previous history intact, instead of
+    # the base contract's `clear` + N `add_message` (N rewrites, partial state on
+    # crash).
     def from_json(json : String) : self
       parsed = Array(Core::Message).from_json(json)
       commit { parsed }
@@ -97,9 +97,9 @@ module LangChain::Memory
       commit { [] of Core::Message }
     end
 
-    # Mutation transactionnelle : le nouvel état est calculé sur une COPIE,
-    # écrit, puis seulement adopté — un échec d'écriture laisse mémoire et
-    # fichier dans l'état précédent.
+    # Transactional mutation: the new state is computed on a COPY,
+    # written, then only adopted — a write failure leaves memory and
+    # file in the previous state.
     private def commit(& : Array(Core::Message) -> Array(Core::Message)) : Nil
       @mutex.synchronize do
         updated = yield @messages
@@ -108,34 +108,34 @@ module LangChain::Memory
       end
     end
 
-    # --- Chargement ---
+    # --- Loading ---
 
-    # Relecture polymorphe (round-trip éprouvé : sous-types, tool_calls,
-    # usage — cf. Array(Message).from_json). Fichier absent → vide.
+    # Polymorphic reload (proven round-trip: subtypes, tool_calls,
+    # usage — cf. Array(Message).from_json). Missing file → empty.
     private def load : Array(Core::Message)
       return [] of Core::Message unless File.exists?(@path)
       content = begin
         File.read(@path)
       rescue ex : IO::Error
         raise Errors::PersistenceError.new(
-          "Lecture impossible du fichier d'historique #{@path} : #{ex.message}")
+          "Unable to read history file #{@path}: #{ex.message}")
       end
       begin
         Array(Core::Message).from_json(content)
       rescue ex : JSON::ParseException | ArgumentError
-        # ArgumentError : message sans champ "role" (corruption de contenu)
+        # ArgumentError: message without a "role" field (content corruption)
         raise Errors::PersistenceError.new(
-          "Fichier d'historique corrompu (#{@path}) : #{ex.message}")
+          "Corrupted history file (#{@path}): #{ex.message}")
       end
     end
 
-    # --- Persistance ---
+    # --- Persistence ---
 
-    # Réécriture COMPLÈTE atomique : temporaire dans le MÊME répertoire
-    # (le rename doit rester intra-filesystem pour être atomique) puis
-    # `File.rename`. À l'échelle d'une conversation, le coût est
-    # négligeable — c'est aussi ce qui garde le format unique compatible
-    # avec `to_json`/`from_json` du contrat de base.
+    # Full ATOMIC rewrite: temporary in the SAME directory
+    # (the rename must stay within the filesystem to be atomic) then
+    # `File.rename`. At the scale of a conversation, the cost is
+    # negligible — this is also what keeps the single format compatible
+    # with the base contract's `to_json`/`from_json`.
     private def persist(messages : Array(Core::Message)) : Nil
       tmp = "#{@path}.tmp#{Process.pid}.#{TMP_COUNTER.add(1)}"
       begin
@@ -144,7 +144,7 @@ module LangChain::Memory
       rescue ex : IO::Error
         File.delete(tmp) rescue nil
         raise Errors::PersistenceError.new(
-          "Écriture impossible du fichier d'historique #{@path} : #{ex.message}")
+          "Unable to write history file #{@path}: #{ex.message}")
       end
     end
   end

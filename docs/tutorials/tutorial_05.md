@@ -1,7 +1,7 @@
 # Tutorial 5 — Autonomous ReAct agent with Tool Calling
 
 > **Goal**: give the model tools to call and let it loop until the final answer.
-> **Reference file**: [`examples/05_tool_calling_agent.cr`](examples/05_tool_calling_agent.cr)
+> **Reference file**: [`examples/05_tool_calling_agent.cr`](../../examples/05_tool_calling_agent.cr)
 > **Prerequisites**: Tutorials 1-4. An `OPENAI_API_KEY` for execution — tool declaration is verified at compile time.
 
 ```bash
@@ -37,7 +37,7 @@ class CurrencyConverterTool < LangChain::Core::TypedTool(ConversionArgs)
   end
 
   def description : String
-    "Converts an amount between currencies (EUR, USD, JPY, GBP)."
+    "Converts an amount between two currencies (EUR, USD, JPY, GBP)."
   end
 
   def execute(args : ConversionArgs) : String
@@ -46,7 +46,8 @@ class CurrencyConverterTool < LangChain::Core::TypedTool(ConversionArgs)
            when {"USD", "EUR"} then 0.92
            else                     1.0
            end
-    "#{(args.amount * rate).round(2)} #{args.to}"
+    converted = (args.amount * rate).round(2)
+    "#{args.amount} #{args.from} is equivalent to #{converted} #{args.to}"
   end
 end
 ```
@@ -101,7 +102,7 @@ tools.register(CurrencyConverterTool.new)
 memory = LangChain::Memory::WindowBufferMemory.new(k: 6)
 
 agent = LangChain::Agents::ToolCallingAgent.new(
-  model: LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: key),
+  model: LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: ENV["OPENAI_API_KEY"]? || "dummy"),
   tools: tools,
   history: memory,
 )
@@ -178,8 +179,8 @@ Internal flow:
 
 ```
 ┌─ iteration 1: model → AIMessage(tool_calls: [convert_currency(150, EUR, USD)])
-│                the agent runs the tool → ToolMessage("162.0 USD")
-├─ iteration 2: the model sees the result → AIMessage("150 EUR equals 162 USD")
+│                the agent runs the tool → ToolMessage("150.0 EUR is equivalent to 162.0 USD")
+├─ iteration 2: the model sees the result → AIMessage("150 EUR is equivalent to 162 USD")
 └─ no more tool_calls → final answer returned
 ```
 
@@ -227,6 +228,7 @@ The run's `RunnableConfig` is exposed to middlewares through `state.config`
 
 ```crystal
 executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Be factual")
+chain = executor | LangChain::Core::StringOutputParser.new | LangChain::Core::LambdaRunnable(String, String).new(&.upcase)
 ```
 
 ## 7. Streaming the ReAct loop
@@ -235,6 +237,7 @@ executor = LangChain::Agents::AgentExecutor.new(agent, system_prompt: "Be factua
 `AgentStreamEvent`s:
 
 ```crystal
+events = [] of LangChain::Agents::AgentStreamEvent
 final = agent.run_stream("How much is 150 EUR in USD?") do |event|
   case event.kind
   when .text_delta?         then print event.delta            # model tokens
@@ -254,4 +257,4 @@ sent back to the model is emitted as a `ToolResult` with
 API error...) leaves already-emitted events valid. `AgentExecutor#run_stream` delegates to the
 agent.
 
-**Previous**: [Tutorial 4](tutorial_04_en.md) · **Next**: [Tutorial 6 — local Ollama](tutorial_06_en.md)
+**Previous**: [Tutorial 4](tutorial_04.md) · **Next**: [Tutorial 6 — local Ollama](tutorial_06.md)

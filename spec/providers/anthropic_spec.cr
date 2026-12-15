@@ -3,28 +3,28 @@ require "./support/stub_server"
 
 module LangChain::Providers
   describe AnthropicChatModel do
-    it "extrait le message système vers le champ dédié" do
+    it "extracts the system message into the dedicated field" do
       server = StubLLMServer.new do |context|
-        context.response.print anthropic_completion("Bonjour !")
+        context.response.print anthropic_completion("Hello!")
       end.start
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "test", base_url: server.base_url)
       msgs = [] of Core::Message
-      msgs << Core::SystemMessage.new("Sois bref.")
-      msgs << Core::HumanMessage.new("salut")
+      msgs << Core::SystemMessage.new("Be brief.")
+      msgs << Core::HumanMessage.new("hi")
       ai = model.invoke(msgs)
 
-      ai.content.should eq("Bonjour !")
+      ai.content.should eq("Hello!")
       server.last_path.should eq("/v1/messages")
       payload = JSON.parse(server.last_body)
-      payload["system"].as_s.should eq("Sois bref.")
+      payload["system"].as_s.should eq("Be brief.")
       payload["messages"].as_a.size.should eq(1)
       payload["messages"][0]["role"].as_s.should eq("user")
       payload["max_tokens"].as_i.should eq(4096)
       server.close
     end
 
-    it "utilise les en-têtes x-api-key et anthropic-version" do
+    it "uses the x-api-key and anthropic-version headers" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -37,47 +37,47 @@ module LangChain::Providers
       server.close
     end
 
-    it "convertit les tool_calls vers des blocs tool_use (input en objet)" do
+    it "converts tool_calls to tool_use blocks (input as an object)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
 
       tc = Core::ToolCall.new("toolu_1", "weather", %q({"city": "Paris"}))
       msgs = [] of Core::Message
-      msgs << Core::HumanMessage.new("météo ?")
-      msgs << Core::AIMessage.new("je regarde", tool_calls: [tc])
+      msgs << Core::HumanMessage.new("weather?")
+      msgs << Core::AIMessage.new("let me check", tool_calls: [tc])
       msgs << Core::ToolMessage.new("20°C", tool_call_id: "toolu_1", name: "weather")
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
       model.invoke(msgs)
 
       sent = JSON.parse(server.last_body)["messages"].as_a
-      # assistant : blocs text + tool_use
+      # assistant: text + tool_use blocks
       assistant = sent[1]
       assistant["role"].as_s.should eq("assistant")
       blocks = assistant["content"].as_a
       blocks[0]["type"].as_s.should eq("text")
       blocks[1]["type"].as_s.should eq("tool_use")
-      blocks[1]["input"]["city"].as_s.should eq("Paris") # objet, pas chaîne
-      # résultat d'outil : bloc tool_result dans un message user
+      blocks[1]["input"]["city"].as_s.should eq("Paris") # object, not a string
+      # tool result: tool_result block in a user message
       result = sent[2]
       result["role"].as_s.should eq("user")
       result["content"][0]["type"].as_s.should eq("tool_result")
       result["content"][0]["tool_use_id"].as_s.should eq("toolu_1")
-      result["content"][0]["is_error"]?.should be_nil # succès : champ omis
+      result["content"][0]["is_error"]?.should be_nil # success: field omitted
       server.close
     end
 
-    it "marque is_error: true le tool_result d'un ToolMessage en erreur" do
+    it "marks is_error: true on the tool_result of an error ToolMessage" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
 
-      tc = Core::ToolCall.new("toolu_1", "weather", %q({"ville": "Paris"}))
+      tc = Core::ToolCall.new("toolu_1", "weather", %q({"town": "Paris"}))
       msgs = [] of Core::Message
-      msgs << Core::HumanMessage.new("météo ?")
+      msgs << Core::HumanMessage.new("weather?")
       msgs << Core::AIMessage.new("", tool_calls: [tc])
-      msgs << Core::ToolMessage.new("Arguments invalides", tool_call_id: "toolu_1",
+      msgs << Core::ToolMessage.new("Invalid arguments", tool_call_id: "toolu_1",
         name: "weather", status: Core::ToolMessage::Status::Error)
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
@@ -86,14 +86,14 @@ module LangChain::Providers
       block = JSON.parse(server.last_body)["messages"][2]["content"][0]
       block["type"].as_s.should eq("tool_result")
       block["is_error"].as_bool.should be_true
-      block["content"].as_s.should eq("Arguments invalides")
+      block["content"].as_s.should eq("Invalid arguments")
       server.close
     end
 
-    it "parse les blocs tool_use de la réponse en ToolCall" do
+    it "parses the response's tool_use blocks into a ToolCall" do
       response = {
         "content" => [
-          {"type" => "text", "text" => "Je vérifie."},
+          {"type" => "text", "text" => "Let me check."},
           {"type" => "tool_use", "id" => "toolu_9", "name" => "weather",
            "input" => {"city" => "Lyon"}},
         ],
@@ -104,9 +104,9 @@ module LangChain::Providers
       end.start
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
-      ai = model.invoke([Core::HumanMessage.new("météo ?")] of Core::Message)
+      ai = model.invoke([Core::HumanMessage.new("weather?")] of Core::Message)
 
-      ai.content.should eq("Je vérifie.")
+      ai.content.should eq("Let me check.")
       ai.has_tool_calls?.should be_true
       tc = ai.tool_calls.not_nil!.first
       tc.id.should eq("toolu_9")
@@ -116,7 +116,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "convertit les schémas d'outils au format Anthropic" do
+    it "converts tool schemas to the Anthropic format" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -128,33 +128,33 @@ module LangChain::Providers
       tools = JSON.parse(server.last_body)["tools"].as_a
       tools[0]["name"].as_s.should eq("echo")
       tools[0]["input_schema"]["type"].as_s.should eq("object")
-      # outil non strict : pas de drapeau sur le wire
+      # non-strict tool: no flag on the wire
       tools[0]["strict"]?.should be_nil
       server.close
     end
 
-    it "sérialise les outils stricts : drapeau strict + input_schema à omission" do
+    it "serializes strict tools: strict flag + omission-style input_schema" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
 
       tool = Core::TypedLambdaTool(ForecastArgs).new(
-        "forecast", "Prévisions météo", strict: true) { |args| args.city }
+        "forecast", "Weather forecast", strict: true) { |args| args.city }
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
-      model.bind_tools([tool]).invoke([Core::HumanMessage.new("météo ?")] of Core::Message)
+      model.bind_tools([tool]).invoke([Core::HumanMessage.new("weather?")] of Core::Message)
 
       sent = JSON.parse(server.last_body)["tools"].as_a.first
       sent["strict"].as_bool.should be_true
       schema = sent["input_schema"]
-      # forme à omission : required partiel (nilable/défaut sortis), sans union
+      # omission style: partial required (nullable/defaulted ones dropped), no union
       schema["additionalProperties"].as_bool.should be_false
       schema["required"].as_a.map(&.as_s).should eq(["city", "temp"])
       schema["properties"]["comment"]["type"].as_s.should eq("string")
       server.close
     end
 
-    it "sérialise tool_choice vers le format Anthropic (auto/any/tool)" do
+    it "serializes tool_choice to the Anthropic format (auto/any/tool)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -177,7 +177,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "intègre disable_parallel_tool_use dans l'objet tool_choice (auto et tool)" do
+    it "embeds disable_parallel_tool_use in the tool_choice object (auto and tool)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -190,7 +190,7 @@ module LangChain::Providers
       choice["type"].as_s.should eq("auto")
       choice["disable_parallel_tool_use"].as_bool.should be_true
 
-      # fusion avec une fonction forcée
+      # merged with a forced function
       model.bind_tools([EchoTool.new], Core::ToolChoice.tool("echo", disable_parallel_tool_use: true))
         .invoke([Core::HumanMessage.new("x")] of Core::Message)
       forced = JSON.parse(server.last_body)["tool_choice"]
@@ -198,16 +198,16 @@ module LangChain::Providers
       forced["name"].as_s.should eq("echo")
       forced["disable_parallel_tool_use"].as_bool.should be_true
 
-      # sans flag : champ absent
+      # no flag: field absent
       model.bind_tools([EchoTool.new], Core::ToolChoice.auto)
         .invoke([Core::HumanMessage.new("x")] of Core::Message)
       JSON.parse(server.last_body)["tool_choice"]["disable_parallel_tool_use"]?.should be_nil
       server.close
     end
 
-    it "ToolChoice.none : garde les outils et envoie {type: none}" do
-      # Revue : omettre `tools` faisait rejeter (400) toute conversation
-      # contenant déjà des blocs tool_use / tool_result.
+    it "ToolChoice.none: keeps the tools and sends {type: none}" do
+      # Review: omitting `tools` caused a rejection (400) of any conversation
+      # already containing tool_use / tool_result blocks.
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -226,7 +226,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "n'émet pas de tools vide (agent sans outils)" do
+    it "does not emit an empty tools (agent without tools)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -237,33 +237,33 @@ module LangChain::Providers
       server.close
     end
 
-    it "valide tool_choice Anthropic : sans outils liés ou outil forcé inconnu" do
+    it "validates Anthropic tool_choice: no bound tools or unknown forced tool" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
 
       model.tool_choice = Core::ToolChoice.required
-      expect_raises(ArgumentError, /exige des outils liés/) do
+      expect_raises(ArgumentError, /requires bound tools/) do
         model.invoke([Core::HumanMessage.new("x")] of Core::Message)
       end
 
       model.tool_choice = nil
-      bound = model.bind_tools([EchoTool.new], Core::ToolChoice.tool("inconnu"))
-      expect_raises(ArgumentError, /n'est pas lié/) do
+      bound = model.bind_tools([EchoTool.new], Core::ToolChoice.tool("unknown_tool"))
+      expect_raises(ArgumentError, /is not bound/) do
         bound.invoke([Core::HumanMessage.new("x")] of Core::Message)
       end
       server.close
     end
 
-    it "stream les text_delta et input_json_delta, et fusionne les tool_calls" do
+    it "streams text_delta and input_json_delta, and merges tool_calls" do
       server = StubLLMServer.new do |context|
         context.response.headers["Content-Type"] = "text/event-stream"
         context.response << anthropic_sse_event({"type" => "message_start"})
         context.response << anthropic_sse_event({"type" => "content_block_start", "index" => 0,
                                                  "content_block" => {"type" => "text", "text" => ""}})
         context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
-                                                 "delta" => {"type" => "text_delta", "text" => "Il fait "}})
+                                                 "delta" => {"type" => "text_delta", "text" => "It is "}})
         context.response.flush
         context.response << anthropic_sse_event({"type" => "content_block_start", "index" => 1,
                                                  "content_block" => {"type" => "tool_use", "id" => "toolu_1",
@@ -274,7 +274,7 @@ module LangChain::Providers
         context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 1,
                                                  "delta" => {"type" => "input_json_delta", "partial_json" => %q(": "Paris"})}})
         context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
-                                                 "delta" => {"type" => "text_delta", "text" => "beau"}})
+                                                 "delta" => {"type" => "text_delta", "text" => "nice"}})
         context.response << anthropic_sse_event({"type" => "message_stop"})
       end.start
 
@@ -282,7 +282,7 @@ module LangChain::Providers
       text_chunks = [] of String
       tool_chunks = [] of Core::ToolCallChunk
 
-      final = model.stream([Core::HumanMessage.new("météo ?")] of Core::Message) do |chunk|
+      final = model.stream([Core::HumanMessage.new("weather?")] of Core::Message) do |chunk|
         if tcs = chunk.tool_call_chunks
           tool_chunks.concat(tcs)
         else
@@ -290,25 +290,25 @@ module LangChain::Providers
         end
       end
 
-      text_chunks.join.should eq("Il fait beau")
-      final.content.should eq("Il fait beau")
+      text_chunks.join.should eq("It is nice")
+      final.content.should eq("It is nice")
       final.has_tool_calls?.should be_true
       tc = final.tool_calls.not_nil!.first
       tc.id.should eq("toolu_1")
       tc.name.should eq("weather")
       tc.arguments.should eq(%q({"city": "Paris"}))
-      # le fragment initial porte id + name (utile aux consommateurs)
+      # the initial fragment carries id + name (useful to consumers)
       first_tool_chunk = tool_chunks.first
       first_tool_chunk.id.should eq("toolu_1")
       first_tool_chunk.name.should eq("weather")
       server.close
     end
 
-    it "stream : lève l'événement error en cours de flux (overloaded_error → 529)" do
+    it "stream: raises the error event mid-stream (overloaded_error → 529)" do
       server = StubLLMServer.new do |context|
         context.response.headers["Content-Type"] = "text/event-stream"
         context.response << anthropic_sse_event({"type" => "content_block_delta", "index" => 0,
-                                                 "delta" => {"type" => "text_delta", "text" => "Il fait "}})
+                                                 "delta" => {"type" => "text_delta", "text" => "It is "}})
         context.response << anthropic_sse_event({"type"  => "error",
                                                  "error" => {"type" => "overloaded_error", "message" => "Overloaded"}})
       end.start
@@ -319,11 +319,11 @@ module LangChain::Providers
         model.stream([Core::HumanMessage.new("x")] of Core::Message) { |c| received << c.content }
       end
       error.status_code.should eq(529)
-      received.should eq(["Il fait "]) # deltas livrés avant l'erreur
+      received.should eq(["It is "]) # deltas delivered before the error
       server.close
     end
 
-    it "stream : restitue l'usage (message_start + message_delta)" do
+    it "stream: returns usage (message_start + message_delta)" do
       server = StubLLMServer.new do |context|
         context.response.headers["Content-Type"] = "text/event-stream"
         context.response << anthropic_sse_event({"type"    => "message_start",
@@ -343,7 +343,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "lève AuthenticationError sur 401" do
+    it "raises AuthenticationError on 401" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 401
         context.response.print "invalid x-api-key"
@@ -356,7 +356,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "regroupe les tool_result consécutifs dans un SEUL message user (appels parallèles)" do
+    it "groups consecutive tool_results into a SINGLE user message (parallel calls)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -364,10 +364,10 @@ module LangChain::Providers
       tc1 = Core::ToolCall.new("toolu_1", "weather", %q({"city": "Paris"}))
       tc2 = Core::ToolCall.new("toolu_2", "time", "{}")
       msgs = [] of Core::Message
-      msgs << Core::HumanMessage.new("météo et heure ?")
+      msgs << Core::HumanMessage.new("weather and time?")
       msgs << Core::AIMessage.new("", tool_calls: [tc1, tc2])
       msgs << Core::ToolMessage.new("20°C", tool_call_id: "toolu_1", name: "weather")
-      msgs << Core::ToolMessage.new("14h", tool_call_id: "toolu_2", name: "time")
+      msgs << Core::ToolMessage.new("2pm", tool_call_id: "toolu_2", name: "time")
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
       model.invoke(msgs)
@@ -383,53 +383,53 @@ module LangChain::Providers
       server.close
     end
 
-    it "sérialise response_format vers output_config.format (schéma strictifié)" do
+    it "serializes response_format to output_config.format (strictified schema)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion(%({"city": "Paris"}))
       end.start
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
       bound = model.with_response_format(Core::ResponseFormat.for(ForecastArgs))
-      bound.invoke([Core::HumanMessage.new("Météo Paris")] of Core::Message)
+      bound.invoke([Core::HumanMessage.new("Weather in Paris")] of Core::Message)
 
       output = JSON.parse(server.last_body)["output_config"]["format"]
       output["type"].as_s.should eq("json_schema")
       schema = output["schema"]
       schema["additionalProperties"].as_bool.should be_false
       schema["required"].as_a.map(&.as_s).should contain("temp")
-      # le modèle d'origine n'est pas muté
+      # the original model is not mutated
       model.response_format.should be_nil
       server.close
     end
 
-    it "rejette ResponseFormat.json_object (pas d'équivalent Anthropic)" do
+    it "rejects ResponseFormat.json_object (no Anthropic equivalent)" do
       server = StubLLMServer.new { |context| }.start
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
 
-      expect_raises(ArgumentError, /pas de JSON mode générique/) do
+      expect_raises(ArgumentError, /no generic JSON mode/) do
         model.with_response_format(Core::ResponseFormat.json_object)
       end
-      expect_raises(ArgumentError, /pas de JSON mode générique/) do
+      expect_raises(ArgumentError, /no generic JSON mode/) do
         model.response_format = Core::ResponseFormat.json_object
       end
       server.close
     end
 
-    it "lève MalformedResponseError sur un 200 avec corps inattendu" do
+    it "raises MalformedResponseError on a 200 with an unexpected body" do
       server = StubLLMServer.new do |context|
         context.response.print %({"status": "ok"})
       end.start
 
       model = AnthropicChatModel.new("claude-sonnet-4-5", api_key: "t", base_url: server.base_url)
-      expect_raises(Errors::MalformedResponseError, /sans tableau content/) do
+      expect_raises(Errors::MalformedResponseError, /without a content array/) do
         model.invoke([Core::HumanMessage.new("x")] of Core::Message)
       end
       server.close
     end
   end
 
-  describe "revue approfondie" do
-    it "préfixe /v1/messages du chemin de base_url (proxy)" do
+  describe "in-depth review" do
+    it "prefixes /v1/messages with the base_url path (proxy)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start
@@ -440,7 +440,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "omet un AIMessage vide (bloc texte vide rejeté par l'API)" do
+    it "omits an empty AIMessage (empty text block rejected by the API)" do
       server = StubLLMServer.new do |context|
         context.response.print anthropic_completion
       end.start

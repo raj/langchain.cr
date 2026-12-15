@@ -1,13 +1,13 @@
 module LangChain::Memory
-  # Mémoire à fenêtre glissante : ne conserve que les `k` derniers messages.
-  # Permet de borner la taille de la fenêtre de contexte et de maîtriser les coûts de tokens.
+  # Sliding-window memory: keeps only the last `k` messages.
+  # Bounds the context window size and controls token costs.
   class WindowBufferMemory < BaseChatHistory
     getter messages : Array(Core::Message) = Array(Core::Message).new
     getter k : Int32
 
     def initialize(@k : Int32 = 10)
       if @k < 1
-        raise ArgumentError.new("k doit être au moins égal à 1 (reçu : #{@k})")
+        raise ArgumentError.new("k must be at least 1 (got: #{@k})")
       end
     end
 

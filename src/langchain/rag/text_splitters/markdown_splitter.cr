@@ -1,6 +1,6 @@
 module LangChain::RAG
-  # Découpeur récursif optimisé pour les documents Markdown.
-  # Préserve les titres (`#`, `##`, ...), les blocs de code (` ``` `) et les listes.
+  # Recursive splitter optimized for Markdown documents.
+  # Preserves headings (`#`, `##`, ...), code blocks (` ``` `) and lists.
   class MarkdownTextSplitter < RecursiveCharacterTextSplitter
     MARKDOWN_SEPARATORS = [
       "\n# ",

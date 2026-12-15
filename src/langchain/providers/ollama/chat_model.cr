@@ -1,6 +1,6 @@
 module LangChain::Providers
-  # Modèle Ollama local, via l'endpoint compatible OpenAI (`/v1`, disponible
-  # sur tous les serveurs Ollama récents). Aucune clé requise.
+  # Local Ollama model, via the OpenAI-compatible endpoint (`/v1`, available
+  # on all recent Ollama servers). No key required.
   #
   # ```
   # model = OllamaChatModel.new("llama3.1")

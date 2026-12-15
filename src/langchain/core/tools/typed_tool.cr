@@ -1,7 +1,7 @@
 module LangChain::Core
-  # Outil typé : les arguments sont décrits par un struct incluant
-  # `JSON::Serializable` **et** `WithJsonSchema`. La désérialisation est
-  # automatique et typée, le schéma OpenAI généré à la compilation.
+  # Typed tool: arguments are described by a struct including
+  # `JSON::Serializable` **and** `WithJsonSchema`. Deserialization is
+  # automatic and typed, the OpenAI schema generated at compile time.
   #
   # ```
   # struct CalculatorArgs
@@ -9,7 +9,7 @@ module LangChain::Core
   #   include LangChain::Core::WithJsonSchema
   #
   #   getter a : Int32
-  #   @[JSON::Field(description: "Second nombre")]
+  #   @[JSON::Field(description: "Second number")]
   #   getter b : Int32
   # end
   #
@@ -19,7 +19,7 @@ module LangChain::Core
   #   end
   #
   #   def description : String
-  #     "Additionne deux nombres."
+  #     "Adds two numbers."
   #   end
   #
   #   def execute(args : CalculatorArgs) : String
@@ -28,13 +28,13 @@ module LangChain::Core
   # end
   # ```
   abstract class TypedTool(ArgsT) < Tool
-    # IMPORTANT — ne pas supprimer ce bloc.
-    # Sans lui, `Tool#to_openai_schema` (définie dans la superclasse
-    # non générique) ne trouve PAS les méthodes concrètes de la classe
-    # générique `TypedTool(ArgsT)` : le compilateur signe alors
-    # « no overload matches ... #parameters_schema ». Ce bloc matérialise
-    # les méthodes dans chaque sous-classe concrète (dispatch générique
-    # Crystal — constaté empiriquement, cf. spec/core/tools_spec.cr).
+    # IMPORTANT — do not remove this block.
+    # Without it, `Tool#to_openai_schema` (defined in the non-generic
+    # superclass) does NOT find the concrete methods of the generic class
+    # `TypedTool(ArgsT)`: the compiler then reports
+    # "no overload matches ... #parameters_schema". This block materializes
+    # the methods in each concrete subclass (Crystal generic dispatch —
+    # empirically observed, cf. spec/core/tools_spec.cr).
     macro inherited
       def parameters_schema : JSON::Any
         super
@@ -49,33 +49,33 @@ module LangChain::Core
     abstract def description : String
     abstract def execute(args : ArgsT) : String
 
-    # Mode strict (cf. `Tool#strict?`) : `parameters_schema` génère alors
-    # le schéma STRICT (tous les champs requis, nilables et défauts en
-    # union `type: [T, "null"]`, `additionalProperties: false`).
+    # Strict mode (cf. `Tool#strict?`): `parameters_schema` then generates
+    # the STRICT schema (all fields required, nilables and defaults in a
+    # `type: [T, "null"]` union, `additionalProperties: false`).
     property strict : Bool = false
 
     def strict? : Bool
       @strict
     end
 
-    # Schéma généré à la compilation à partir du struct d'arguments
-    # (mode strict optionnel, cf. `Tool#strict?`).
+    # Schema generated at compile time from the arguments struct
+    # (optional strict mode, cf. `Tool#strict?`).
     def parameters_schema : JSON::Any
       ArgsT.json_schema(strict: @strict)
     end
 
-    # Seule la DÉSÉRIALISATION est requalifiée en « arguments invalides » :
-    # une erreur JSON levée par `execute` lui-même (p.ex. parsing d'une
-    # réponse d'API dans l'outil) n'est pas imputée au modèle — elle est
-    # normalisée par `ToolRegistry#execute` comme tout échec d'outil.
+    # Only DESERIALIZATION is reframed as "invalid arguments":
+    # a JSON error raised by `execute` itself (e.g. parsing of an
+    # API response inside the tool) is not blamed on the model — it is
+    # normalized by `ToolRegistry#execute` like any tool failure.
     def call(args_json : String) : String
       args = begin
         ArgsT.from_json(args_json)
       rescue ex : JSON::ParseException
-        # NB : JSON::SerializableError (champ manquant/mal typé) hérite de
-        # JSON::ParseException — les deux cas sont couverts.
+        # NB: JSON::SerializableError (missing/mistyped field) inherits from
+        # JSON::ParseException — both cases are covered.
         raise Errors::ToolExecutionError.new(
-          "Arguments invalides pour l'outil '#{name}' : #{ex.message}")
+          "Invalid arguments for tool '#{name}': #{ex.message}")
       end
       execute(args)
     end

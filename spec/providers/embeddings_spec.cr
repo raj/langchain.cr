@@ -1,7 +1,7 @@
 require "../spec_helper"
 require "./support/stub_server"
 
-# Helper pour fabriquer une réponse OpenAI embeddings valide
+# Helper to build a valid OpenAI embeddings response
 def openai_embeddings_response(embeddings : Array(Array(Float64))) : String
   data = embeddings.map_with_index do |vec, i|
     {
@@ -21,7 +21,7 @@ end
 
 module LangChain::Providers
   describe OpenAICompatibleEmbeddings do
-    it "vectorise des documents et préserve l'ordre" do
+    it "embeds documents and preserves order" do
       server = StubLLMServer.new do |context|
         context.response.print openai_embeddings_response([[0.1, 0.2], [0.3, 0.4]])
       end.start
@@ -32,7 +32,7 @@ module LangChain::Providers
         base_url: server.base_url
       )
 
-      vectors = embeddings.embed_documents(["premier", "deuxième"])
+      vectors = embeddings.embed_documents(["first", "second"])
       vectors.size.should eq(2)
       vectors[0].should eq([0.1, 0.2])
       vectors[1].should eq([0.3, 0.4])
@@ -42,12 +42,12 @@ module LangChain::Providers
 
       payload = JSON.parse(server.last_body)
       payload["model"].as_s.should eq("text-embedding-3-small")
-      payload["input"].as_a.map(&.as_s).should eq(["premier", "deuxième"])
+      payload["input"].as_a.map(&.as_s).should eq(["first", "second"])
 
       server.close
     end
 
-    it "vectorise une requête unitaire via embed_query" do
+    it "embeds a single query via embed_query" do
       server = StubLLMServer.new do |context|
         context.response.print openai_embeddings_response([[0.5, 0.6, 0.7]])
       end.start
@@ -57,12 +57,12 @@ module LangChain::Providers
         base_url: server.base_url
       )
 
-      vec = embeddings.embed_query("requête")
+      vec = embeddings.embed_query("query")
       vec.should eq([0.5, 0.6, 0.7])
       server.close
     end
 
-    it "transmet le paramètre dimensions si configuré" do
+    it "passes the dimensions parameter when configured" do
       server = StubLLMServer.new do |context|
         context.response.print openai_embeddings_response([[0.1]])
       end.start
@@ -79,7 +79,7 @@ module LangChain::Providers
       server.close
     end
 
-    it "accepte des composantes entières (JSON 0 / 1)" do
+    it "accepts integer components (JSON 0 / 1)" do
       server = StubLLMServer.new do |context|
         context.response.print %({"data": [{"index": 0, "embedding": [0, 1, 0.5]}]})
       end.start
@@ -89,36 +89,36 @@ module LangChain::Providers
       server.close
     end
 
-    it "lève MalformedResponseError sur une réponse inattendue" do
+    it "raises MalformedResponseError on an unexpected response" do
       server = StubLLMServer.new do |context|
         context.response.print "<html>proxy</html>"
       end.start
 
       embeddings = OpenAICompatibleEmbeddings.new(api_key: "t", base_url: server.base_url)
-      expect_raises(Errors::MalformedResponseError, /non JSON/) { embeddings.embed_query("x") }
+      expect_raises(Errors::MalformedResponseError, /is not JSON/) { embeddings.embed_query("x") }
       server.close
     end
 
-    it "lève MalformedResponseError si le nombre de vecteurs ne correspond pas" do
+    it "raises MalformedResponseError if the number of vectors does not match" do
       server = StubLLMServer.new do |context|
         context.response.print openai_embeddings_response([[0.1]])
       end.start
 
       embeddings = OpenAICompatibleEmbeddings.new(api_key: "t", base_url: server.base_url)
-      expect_raises(Errors::MalformedResponseError, /1 embedding\(s\) reçu\(s\) pour 2/) do
+      expect_raises(Errors::MalformedResponseError, /1 embedding\(s\) received for 2/) do
         embeddings.embed_documents(["a", "b"])
       end
       server.close
     end
 
-    it "OpenAIEmbeddings / OllamaEmbeddings transmettent max_retries et batch_size" do
+    it "OpenAIEmbeddings / OllamaEmbeddings pass through max_retries and batch_size" do
       OpenAIEmbeddings.new(api_key: "t", max_retries: 1, batch_size: 16).batch_size.should eq(16)
       ollama = OllamaEmbeddings.new(max_retries: 0, batch_size: 8)
       ollama.max_retries.should eq(0)
       ollama.batch_size.should eq(8)
     end
 
-    it "gère une liste vide sans appel réseau" do
+    it "handles an empty list without a network call" do
       server = StubLLMServer.new do |context|
         context.response.status_code = 500
       end.start
@@ -129,38 +129,38 @@ module LangChain::Providers
       server.close
     end
 
-    it "découpe automatiquement les grandes listes en lots de batch_size" do
-      # Le corps de requête est consommé par le stub avant le handler :
-      # la réponse est taillée d'après le n° d'appel (100, 100, 50), et les
-      # tailles RÉELLES des lots sont vérifiées via `server.bodies`.
+    it "automatically splits large lists into batches of batch_size" do
+      # The request body is consumed by the stub before the handler:
+      # the response is sized based on the call number (100, 100, 50), and the
+      # ACTUAL batch sizes are checked via `server.bodies`.
       call_count = 0
       server = StubLLMServer.new do |context|
         call_count += 1
-        count = call_count == 3 ? 50 : 100 # 3e lot = reste
-        offset = (call_count - 1) * 100    # position globale du lot
+        count = call_count == 3 ? 50 : 100 # 3rd batch = remainder
+        offset = (call_count - 1) * 100    # overall position of the batch
         context.response.print openai_embeddings_response((offset...offset + count).map { |i| [i.to_f64] })
       end.start
 
       embeddings = OpenAICompatibleEmbeddings.new(
         "model", api_key: "k", base_url: server.base_url, batch_size: 100
       )
-      vectors = embeddings.embed_documents((0..249).map(&.to_s)) # 250 → 3 lots
+      vectors = embeddings.embed_documents((0..249).map(&.to_s)) # 250 → 3 batches
 
       vectors.size.should eq(250)
-      vectors.map(&.first).should eq((0..249).map { |i| i.to_f64 }) # ordre global préservé
+      vectors.map(&.first).should eq((0..249).map { |i| i.to_f64 }) # overall order preserved
       server.bodies.map { |b| JSON.parse(b)["input"].as_a.size }.should eq([100, 100, 50])
       server.close
     end
 
-    it "supporte OllamaEmbeddings avec base_url par défaut" do
+    it "supports OllamaEmbeddings with the default base_url" do
       ollama = OllamaEmbeddings.new("nomic-embed-text")
       ollama.model.should eq("nomic-embed-text")
       ollama.base_url.should eq("http://localhost:11434/v1")
     end
   end
 
-  describe "base_url avec chemin" do
-    it "préfixe /embeddings du chemin de base_url" do
+  describe "base_url with a path" do
+    it "prefixes /embeddings with the base_url path" do
       server = StubLLMServer.new do |context|
         context.response.print openai_embeddings_response([[0.1]])
       end.start

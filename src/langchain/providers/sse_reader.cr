@@ -1,26 +1,26 @@
 module LangChain::Providers
-  # Parsing des flux SSE (`text/event-stream`).
+  # Parsing of SSE streams (`text/event-stream`).
   #
-  # Ne retient que les lignes `data:` — l'espace après les deux-points est
-  # OPTIONNEL conformément à la spécification SSE (`data:{...}` est accepté).
-  # Les lignes `event:`, `id:`, `retry:` et les commentaires (`: ...`) sont
-  # ignorées ; les fins de ligne CRLF sont tolérées ; le marqueur
-  # `data: [DONE]` termine le flux sans être émis.
+  # Only keeps `data:` lines — the space after the colon is
+  # OPTIONAL per the SSE specification (`data:{...}` is accepted).
+  # `event:`, `id:`, `retry:` lines and comments (`: ...`) are
+  # ignored; CRLF line endings are tolerated; the
+  # `data: [DONE]` marker terminates the stream without being emitted.
   #
-  # NB : chaque `data:` est émis comme payload autonome — les événements
-  # multi-lignes (plusieurs `data:` agrégés par ligne vide) ne sont pas
-  # utilisés par les APIs OpenAI/Anthropic et ne sont donc pas agrégés.
-  # Fonctionne pour OpenAI (et compatibles) et pour Anthropic (dont le type
-  # d'événement se retrouve dans le payload `data`).
+  # NB: each `data:` is emitted as a standalone payload — multi-line
+  # events (several `data:` aggregated by a blank line) are not
+  # used by the OpenAI/Anthropic APIs and are therefore not aggregated.
+  # Works for OpenAI (and compatible endpoints) and for Anthropic (whose
+  # event type is found in the `data` payload).
   module SSEReader
     def self.each_event(io : IO, &block : String ->)
       io.each_line do |line|
         line = line.chomp('\r') # CRLF
         next if line.empty?
-        next if line.starts_with?(':') # commentaire SSE
+        next if line.starts_with?(':') # SSE comment
         next unless line.starts_with?("data:")
         payload = line[5..]
-        payload = payload[1..] if payload.starts_with?(' ') # espace optionnel
+        payload = payload[1..] if payload.starts_with?(' ') # optional space
         next if payload.empty?
         next if payload == "[DONE]"
         yield payload
@@ -30,14 +30,14 @@ module LangChain::Providers
 end
 
 module LangChain::Providers
-  # Erreur signalée DANS un flux SSE au statut HTTP 200 (le statut est déjà
-  # parti quand l'incident survient) : Anthropic émet un événement
-  # `{"type":"error","error":{"type":"overloaded_error",...}}`, OpenAI et
-  # compatibles un payload `{"error":{"message":...,"type":...}}`. Ignorer
-  # ces événements livrerait une réponse TRONQUÉE comme un succès — on lève
-  # l'erreur typée correspondante (statut HTTP équivalent du type).
+  # Error reported INSIDE an SSE stream at HTTP status 200 (the status is already
+  # sent when the incident occurs): Anthropic emits an event
+  # `{"type":"error","error":{"type":"overloaded_error",...}}`, OpenAI and
+  # compatible endpoints a payload `{"error":{"message":...,"type":...}}`. Ignoring
+  # these events would deliver a TRUNCATED response as a success — raise
+  # the corresponding typed error (equivalent HTTP status of the type).
   module StreamErrors
-    # Type d'erreur fournisseur → statut HTTP équivalent.
+    # Provider error type → equivalent HTTP status.
     STATUS_BY_TYPE = {
       "invalid_request_error" => 400,
       "authentication_error"  => 401,
@@ -52,21 +52,21 @@ module LangChain::Providers
       "overloaded_error"      => 529,
     }
 
-    # Lève l'erreur typée si `event` porte une erreur : objet `error`
-    # (OpenAI, Anthropic) ou simple chaîne `{"error": "..."}` (serveurs de
-    # type Ollama natif, proxys) — ignorée, elle ferait passer une réponse
-    # tronquée pour un succès.
+    # Raises the typed error if `event` carries an error: `error` object
+    # (OpenAI, Anthropic) or plain string `{"error": "..."}` (native-Ollama-type servers,
+    # proxies) — ignored, it would make a truncated
+    # response pass as a success.
     def self.raise_if_error!(event : JSON::Any) : Nil
       return unless error = event["error"]?
       return if error.raw.nil?
       if message = error.as_s?
-        raise Errors::APIError.new(500, "Erreur en cours de flux : #{message}")
+        raise Errors::APIError.new(500, "Error during stream: #{message}")
       end
       details = error.as_h? || return
       type = details["type"]?.try(&.as_s?) || details["code"]?.try(&.as_s?)
       message = details["message"]?.try(&.as_s?) || error.to_json
       status = type.try { |t| STATUS_BY_TYPE[t]? } || 500
-      text = "Erreur en cours de flux#{type ? " (#{type})" : ""} : #{message}"
+      text = "Error during stream#{type ? " (#{type})" : ""}: #{message}"
       case status
       when 401, 403 then raise Errors::AuthenticationError.new(status, text)
       when 429      then raise Errors::RateLimitError.new(status, text)

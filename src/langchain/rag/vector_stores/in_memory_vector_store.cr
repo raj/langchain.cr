@@ -1,7 +1,7 @@
 module LangChain::RAG
-  # Magasin vectoriel en mémoire vive (in-memory).
-  # Indexe les vecteurs d'apprentissage en mémoire et exécute une recherche
-  # top-K par similarité cosinus native sans dépendance externe.
+  # In-memory vector store.
+  # Indexes embedding vectors in memory and runs top-K
+  # search by native cosine similarity with no external dependency.
   class InMemoryVectorStore < BaseVectorStore
     struct Entry
       getter document : Core::Document
@@ -36,22 +36,22 @@ module LangChain::RAG
       add_documents(docs)
     end
 
-    # Le filtre `filter` s'applique en PRÉ-filtrage (avant scoring) :
-    # le top-k est sélectionné PARMI les documents filtrés. Si aucun
-    # document ne correspond, retourne `[]` sans même vectoriser la
-    # requête (aucun appel d'embedding).
+    # The `filter` applies as PRE-filtering (before scoring):
+    # top-k is selected AMONG the filtered documents. If no
+    # document matches, returns `[]` without even embedding the
+    # query (no embedding call).
     def similarity_search(query : String, k : Int32 = 4,
                           filter : MetadataFilter? = nil) : Array(Tuple(Core::Document, Float64))
       return [] of Tuple(Core::Document, Float64) if @entries.empty? || k <= 0
 
-      # Pré-filtrage ET : chaque paire clé→valeur doit être présente
-      # et égale dans les métadonnées (égalité structurelle JSON::Any).
+      # AND pre-filtering: each key→value pair must be present
+      # and equal in the metadata (JSON::Any structural equality).
       candidates = filter ? @entries.select { |entry| matches?(entry, filter) } : @entries
       return [] of Tuple(Core::Document, Float64) if candidates.empty?
 
       query_vec = @embeddings_model.embed_query(query)
 
-      # k ≥ taille des candidats : tri complet, coût équivalent.
+      # k ≥ size of the candidates: full sort, equivalent cost.
       if k >= candidates.size
         scored = candidates.map do |entry|
           {entry.document, MathUtils.cosine_similarity(query_vec, entry.embedding)}
@@ -59,8 +59,8 @@ module LangChain::RAG
         return scored.sort_by { |_, score| -score }
       end
 
-      # Sélection partielle top-k : liste triée bornée à k éléments,
-      # sans tri complet O(n log n) du magasin entier (k << n).
+      # Partial top-k selection: sorted list bounded to k elements,
+      # without a full O(n log n) sort of the entire store (k << n).
       top = Array(Tuple(Core::Document, Float64)).new(k)
       candidates.each do |entry|
         score = MathUtils.cosine_similarity(query_vec, entry.embedding)
@@ -74,15 +74,15 @@ module LangChain::RAG
       top
     end
 
-    # Insertion maintenue triée par score décroissant.
+    # Insertion kept sorted by descending score.
     private def insert_scored!(top : Array(Tuple(Core::Document, Float64)),
                                candidate : Tuple(Core::Document, Float64)) : Nil
       position = top.index { |pair| pair[1] < candidate[1] } || top.size
       top.insert(position, candidate)
     end
 
-    # Sémantique ET : toutes les paires du filtre doivent être présentes
-    # et égales dans les métadonnées du document (clé absente → exclu).
+    # AND semantics: all filter pairs must be present
+    # and equal in the document's metadata (missing key → excluded).
     private def matches?(entry : Entry, filter : MetadataFilter) : Bool
       filter.all? { |key, value| entry.document.metadata[key]? == value }
     end

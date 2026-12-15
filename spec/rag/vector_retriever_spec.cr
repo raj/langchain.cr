@@ -4,7 +4,7 @@ require "../support/echo_model"
 
 module LangChain::RAG
   describe VectorRetriever do
-    it "s'instancie depuis le store via as_retriever" do
+    it "instantiates from the store via as_retriever" do
       embeddings = FakeEmbeddings.new({
         "nantes" => [1.0, 0.0],
         "paris"  => [0.0, 1.0],
@@ -15,21 +15,21 @@ module LangChain::RAG
       retriever = store.as_retriever(k: 1)
       retriever.k.should eq(1)
 
-      embeddings.mapping["ouest"] = [0.98, 0.02]
-      docs = retriever.invoke("ouest")
+      embeddings.mapping["west"] = [0.98, 0.02]
+      docs = retriever.invoke("west")
       docs.size.should eq(1)
       docs.first.page_content.should eq("nantes")
     end
 
-    it "se compose dans une chaîne LCEL avec l'opérateur pipe (|)" do
+    it "composes into an LCEL chain with the pipe operator (|)" do
       embeddings = FakeEmbeddings.new({
-        "Crystal est typé et compilé."        => [1.0, 0.0],
-        "Python est interprété et dynamique." => [0.0, 1.0],
+        "Crystal is typed and compiled."     => [1.0, 0.0],
+        "Python is interpreted and dynamic." => [0.0, 1.0],
       })
       store = InMemoryVectorStore.new(embeddings)
       store.add_texts([
-        "Crystal est typé et compilé.",
-        "Python est interprété et dynamique.",
+        "Crystal is typed and compiled.",
+        "Python is interpreted and dynamic.",
       ])
 
       retriever = store.as_retriever(k: 1)
@@ -38,15 +38,15 @@ module LangChain::RAG
         docs.map(&.page_content).join("\n")
       end
 
-      # Composition LCEL : Retriever | Formatter
+      # LCEL composition: Retriever | Formatter
       chain = retriever | format_docs
 
-      embeddings.mapping["compilateur"] = [0.99, 0.01]
-      output = chain.invoke("compilateur")
-      output.should eq("Crystal est typé et compilé.")
+      embeddings.mapping["compiler"] = [0.99, 0.01]
+      output = chain.invoke("compiler")
+      output.should eq("Crystal is typed and compiled.")
     end
 
-    it "s'intègre dans un pipeline RAG complet avec PromptTemplate et BaseChatModel" do
+    it "integrates into a full RAG pipeline with PromptTemplate and BaseChatModel" do
       embeddings = FakeEmbeddings.new({
         "Documentation LangChain Crystal" => [1.0, 0.0],
       })
@@ -55,30 +55,30 @@ module LangChain::RAG
       retriever = store.as_retriever(k: 1)
 
       to_prompt = Core::LambdaRunnable(Array(Core::Document), Hash(String, String)).new do |docs|
-        {"contexte" => docs.first.page_content}
+        {"context" => docs.first.page_content}
       end
 
-      template = Core::PromptTemplate.from_template("Réponds selon le contexte :\n{contexte}")
+      template = Core::PromptTemplate.from_template("Answer based on the context:\n{context}")
       model = EchoModel.new
       parser = Core::StringOutputParser.new
 
       rag_pipeline = retriever | to_prompt | template | model | parser
 
-      embeddings.mapping["cherche"] = [1.0, 0.0]
-      response = rag_pipeline.invoke("cherche")
-      response.should eq("Réponds selon le contexte :\nDocumentation LangChain Crystal")
+      embeddings.mapping["search"] = [1.0, 0.0]
+      response = rag_pipeline.invoke("search")
+      response.should eq("Answer based on the context:\nDocumentation LangChain Crystal")
     end
 
-    it "transmet son filtre de métadonnées au store" do
+    it "passes its metadata filter to the store" do
       embeddings = FakeEmbeddings.new({
-        "guide crystal" => [1.0, 0.0],
-        "guide python"  => [0.9, 0.1],
-        "tuto python"   => [0.0, 1.0],
+        "crystal guide"   => [1.0, 0.0],
+        "python guide"    => [0.9, 0.1],
+        "python tutorial" => [0.0, 1.0],
       })
 
       store = InMemoryVectorStore.new(embeddings)
       store.add_texts(
-        ["guide crystal", "guide python", "tuto python"],
+        ["crystal guide", "python guide", "python tutorial"],
         [
           {"lang" => JSON::Any.new("crystal")},
           {"lang" => JSON::Any.new("python")},
@@ -89,37 +89,37 @@ module LangChain::RAG
       retriever = store.as_retriever(k: 2, filter: {"lang" => JSON::Any.new("python")})
       retriever.filter.should eq({"lang" => JSON::Any.new("python")})
 
-      # « guide crystal » est le plus proche de la requête mais exclu
-      # par le filtre : le top-2 se fait parmi les seuls documents python.
+      # "crystal guide" is the closest to the query but excluded
+      # by the filter: the top-2 is taken among the python documents only.
       embeddings.mapping["question"] = [1.0, 0.0]
       docs = retriever.invoke("question")
-      docs.map(&.page_content).should eq(["guide python", "tuto python"])
+      docs.map(&.page_content).should eq(["python guide", "python tutorial"])
     end
 
-    it "se compose en chaîne LCEL tout en filtrant" do
+    it "composes into an LCEL chain while filtering" do
       embeddings = FakeEmbeddings.new({
-        "doc officiel"  => [1.0, 0.0],
-        "doc brouillon" => [0.95, 0.05],
+        "official doc" => [1.0, 0.0],
+        "draft doc"    => [0.95, 0.05],
       })
 
       store = InMemoryVectorStore.new(embeddings)
       store.add_texts(
-        ["doc officiel", "doc brouillon"],
+        ["official doc", "draft doc"],
         [
-          {"statut" => JSON::Any.new("publié")},
-          {"statut" => JSON::Any.new("brouillon")},
+          {"status" => JSON::Any.new("published")},
+          {"status" => JSON::Any.new("draft")},
         ]
       )
 
-      retriever = store.as_retriever(k: 1, filter: {"statut" => JSON::Any.new("publié")})
+      retriever = store.as_retriever(k: 1, filter: {"status" => JSON::Any.new("published")})
       format_docs = Core::LambdaRunnable(Array(Core::Document), String).new do |docs|
         docs.map(&.page_content).join("\n")
       end
 
       chain = retriever | format_docs
 
-      embeddings.mapping["recherche"] = [0.96, 0.04]
-      chain.invoke("recherche").should eq("doc officiel")
+      embeddings.mapping["search"] = [0.96, 0.04]
+      chain.invoke("search").should eq("official doc")
     end
   end
 end

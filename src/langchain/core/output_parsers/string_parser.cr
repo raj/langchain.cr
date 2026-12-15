@@ -1,13 +1,13 @@
 module LangChain::Core
-  # Parser identité : retourne le contenu textuel de la réponse tel quel.
+  # Identity parser: returns the textual content of the response as-is.
   class StringOutputParser < BaseOutputParser(String)
     def parse(text : String) : String
       text
     end
 
-    # Delta : chaque fragment du flux est émis immédiatement — dans une
-    # chaîne `prompt | model | parser`, le consommateur reçoit les tokens
-    # du modèle au fil de l'eau (vrais deltas, pas une émission unique).
+    # Delta: each chunk of the stream is emitted immediately — in a
+    # `prompt | model | parser` chain, the consumer receives the model's
+    # tokens as they arrive (genuine deltas, not a single emission).
     def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
                      sink : Proc(String, Nil)) : Nil
       while (chunk = channel.receive?)
@@ -15,8 +15,8 @@ module LangChain::Core
         sink.call(content) unless content.empty?
       end
     ensure
-      # Puits interrompu (exception) : fermer libère la fiber productrice
-      # (cf. `BaseChatModel#stream_channel`) et sa connexion HTTP.
+      # Interrupted sink (exception): closing releases the producer fiber
+      # (cf. `BaseChatModel#stream_channel`) and its HTTP connection.
       channel.close
     end
   end

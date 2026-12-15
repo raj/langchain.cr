@@ -1,7 +1,7 @@
 # Tutorial 8 — Remote tools via MCP (Model Context Protocol)
 
 > **Goal**: plug an agent into tools exposed by an external MCP server (files, SQLite, web...).
-> **Reference file**: [`examples/08_mcp_agent.cr`](examples/08_mcp_agent.cr)
+> **Reference file**: [`examples/08_mcp_agent.cr`](../../examples/08_mcp_agent.cr)
 > **Prerequisites**: Tutorial 5. A compliant MCP server (e.g. one of the `@modelcontextprotocol/*` reference servers).
 
 ---
@@ -45,19 +45,22 @@ Each remote tool is wrapped by an `MCP::ToolAdapter`:
 ## 3. Plugging into an agent
 
 ```crystal
+# 3. Register them directly in langchain.cr's registry
 registry = LangChain::Core::ToolRegistry.new
 mcp_tools.each { |tool| registry.register(tool) }
 
 model = LangChain::Providers::OpenAIChatModel.new(
   "gpt-4o-mini", api_key: ENV["OPENAI_API_KEY"]
 )
+
+# 4. Attach them to the autonomous agent
 agent = LangChain::Agents::ToolCallingAgent.new(model: model, tools: registry)
 
-# 4. The agent resolves autonomously: it picks tools and chains calls
+# 5. Autonomous resolution by the agent via the MCP tools
 answer = agent.run("List the files in /tmp and summarize their contents.")
 puts answer.content
 
-# 5. Cleanly close the streams and child process
+# 6. Cleanly close the streams and the process
 client.close
 ```
 
@@ -101,4 +104,4 @@ Limit the blast radius (dedicated directory, throwaway database) and
 inspect tool descriptions before registering them. The middlewares from
 tutorial 5 (`before_step`) let you audit every call before execution.
 
-**Previous**: [Tutorial 7](tutorial_07_en.md) · **Back to README**: [README.md](README.md)
+**Previous**: [Tutorial 7](tutorial_07.md) · **Back to README**: [README.md](../../README.md)

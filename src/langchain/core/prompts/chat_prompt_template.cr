@@ -1,9 +1,9 @@
 module LangChain::Core
-  # Emplacement réservé à une LISTE de messages dans un `ChatPromptTemplate`
-  # (cf. `MessagesPlaceholder` de LangChain.py) — typiquement l'historique
-  # d'une conversation, inséré entre le message système et la question.
+  # Placeholder for a LIST of messages in a `ChatPromptTemplate`
+  # (cf. `MessagesPlaceholder` of LangChain.py) — typically the history
+  # of a conversation, inserted between the system message and the question.
   #
-  # `optional: true` : rendu vide si aucune source n'est fournie (sinon
+  # `optional: true`: rendered empty if no source is provided (otherwise
   # `ArgumentError`).
   struct MessagesPlaceholder
     getter variable_name : String
@@ -13,24 +13,24 @@ module LangChain::Core
     end
   end
 
-  # Gabarit de conversation combinant des messages paramétrés par rôle et
-  # des emplacements de messages (`MessagesPlaceholder`).
+  # Conversation template combining role-parameterized messages and
+  # message placeholders (`MessagesPlaceholder`).
   #
   # ```
   # prompt = ChatPromptTemplate.from_messages([
-  #   {MessageRole::System, "Tu es {role}."},
+  #   {MessageRole::System, "You are {role}."},
   #   MessagesPlaceholder.new("history"),
   #   {MessageRole::User, "{question}"},
   # ])
-  # # Source liée (contrat LCEL inchangé : l'entrée reste Hash(String, String)) :
+  # # Bound source (unchanged LCEL contract: the input remains Hash(String, String)):
   # chain = prompt.with_history("history", memory) | model
-  # # ou fournie à l'appel :
+  # # or provided at call time:
   # prompt.format_messages({"role" => "...", "question" => "..."},
   #   {"history" => messages})
   # ```
   #
-  # Le rôle `Tool` n'est pas un gabarit : il lève explicitement — les
-  # `ToolMessage` s'ajoutent directement aux messages (ou via un placeholder).
+  # The `Tool` role is not a template: it explicitly raises — `ToolMessage`s
+  # are added directly to the messages (or via a placeholder).
   class ChatPromptTemplate
     include Runnable(Hash(String, String), PromptValue)
 
@@ -38,9 +38,9 @@ module LangChain::Core
     alias Entry = MessageTemplate | MessagesPlaceholder
 
     getter entries : Array(Entry)
-    # Sources de messages liées aux placeholders (`with_messages`).
+    # Message sources bound to placeholders (`with_messages`).
     @sources = Hash(String, Proc(Array(Message))).new
-    # Gabarits pré-compilés (une analyse par construction, pas par appel).
+    # Pre-compiled templates (one parse per construction, not per call).
     @compiled : Array(Tuple(MessageRole, PromptTemplate) | MessagesPlaceholder)
 
     def initialize(entries : Array(Entry))
@@ -65,12 +65,12 @@ module LangChain::Core
       new(entries)
     end
 
-    # Gabarits de messages seuls (hors placeholders).
+    # Message templates only (excluding placeholders).
     def message_templates : Array(MessageTemplate)
       @entries.compact_map(&.as?(MessageTemplate))
     end
 
-    # Variables texte attendues dans l'entrée `Hash(String, String)`.
+    # Text variables expected in the `Hash(String, String)` input.
     def input_variables : Set(String)
       vars = Set(String).new
       @compiled.each do |entry|
@@ -81,24 +81,24 @@ module LangChain::Core
       vars
     end
 
-    # Noms des placeholders de messages.
+    # Names of the message placeholders.
     def message_variables : Array(String)
       @entries.compact_map(&.as?(MessagesPlaceholder).try(&.variable_name))
     end
 
-    # Copie liée : le placeholder `name` est rempli à CHAQUE rendu par le
-    # bloc (évalué paresseusement — p.ex. l'état courant d'une mémoire).
+    # Bound copy: the `name` placeholder is filled on EACH render by the
+    # block (evaluated lazily — e.g. the current state of a memory).
     def with_messages(name : String, &block : -> Array(Message)) : self
       unless message_variables.includes?(name)
-        raise ArgumentError.new("Aucun MessagesPlaceholder nommé '#{name}'")
+        raise ArgumentError.new("No MessagesPlaceholder named '#{name}'")
       end
       copy = ChatPromptTemplate.new(@entries)
       copy.sources = @sources.merge({name => block})
       copy
     end
 
-    # Copie liée à un historique de conversation (`Memory::BaseChatHistory`) :
-    # ses messages courants sont insérés à chaque rendu.
+    # Copy bound to a conversation history (`Memory::BaseChatHistory`):
+    # its current messages are inserted on each render.
     def with_history(name : String, history : ::LangChain::Memory::BaseChatHistory) : self
       with_messages(name) { history.messages }
     end
@@ -106,8 +106,8 @@ module LangChain::Core
     protected def sources=(@sources : Hash(String, Proc(Array(Message))))
     end
 
-    # Rend la conversation. `messages` fournit (ou remplace) le contenu des
-    # placeholders pour cet appel ; à défaut, la source liée est utilisée.
+    # Renders the conversation. `messages` provides (or replaces) the content of
+    # placeholders for this call; failing that, the bound source is used.
     def format_messages(values : Hash(String, String),
                         messages : Hash(String, Array(Message)) = {} of String => Array(Message)) : Array(Message)
       result = [] of Message
@@ -137,8 +137,8 @@ module LangChain::Core
         [] of Message
       else
         raise ArgumentError.new(
-          "Placeholder de messages '#{name}' sans source : liez-la (with_messages / with_history) " \
-          "ou passez-la à format_messages, ou déclarez-le optional")
+          "Messages placeholder '#{name}' without a source: bind it (with_messages / with_history), " \
+          "pass it to format_messages, or declare it optional")
       end
     end
 
@@ -149,7 +149,7 @@ module LangChain::Core
       in MessageRole::Assistant then AIMessage.new(text)
       in MessageRole::Tool
         raise ArgumentError.new(
-          "Le rôle Tool n'est pas un gabarit : ajoutez des ToolMessage directement aux messages"
+          "The Tool role is not a template: add ToolMessages directly to the messages"
         )
       end
     end

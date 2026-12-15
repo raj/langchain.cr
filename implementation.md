@@ -1,42 +1,42 @@
-# Plan d'Implémentation Détaillé — `langchain.cr`
+# Detailed Implementation Plan — `langchain.cr`
 
-> **Version** : 1.1 (revue technique du 2026-10-23 : correctifs LCEL, batch, sérialisation polymorphe, pool HTTP, retry, streaming des tool-calls)
-> **Auteur** : Raj Deenoo  
-> **Cible** : Crystal `>= 1.18.0`  
-> **Statut** : Document de référence pour le développement pas-à-pas  
+> **Version**: 1.1 (technical review of 2026-10-23: LCEL fixes, batch, polymorphic serialization, HTTP pool, retry, tool-call streaming)
+> **Author**: Raj Deenoo  
+> **Target**: Crystal `>= 1.18.0`  
+> **Status**: Reference document for step-by-step development 
 
-> **Note de revue** : tous les extraits de code de ce document marqués *« vérifié »* ont été compilés et exécutés sous Crystal 1.18.2. Les sections §2.2, §2.3, §2.4, §2.5 et §2.1 intègrent les correctifs issus de la revue (typage LCEL aligné sur `PromptValue`, constructeur `LambdaRunnable` à `Proc`, fabrique polymorphe `Message.parse`, `batch` borné avec propagation d'erreurs, pool HTTP réel, retry 429/5xx, fusion des tool-calls en streaming).
+> **Review note**: all code snippets in this document marked *"verified"* were compiled and run under Crystal 1.18.2. Sections §2.2, §2.3, §2.4, §2.5 and §2.1 incorporate the fixes from the review (LCEL typing aligned on `PromptValue`, `Proc`-based `LambdaRunnable` constructor, polymorphic `Message.parse` factory, bounded `batch` with error propagation, real HTTP pool, 429/5xx retry, merging of streamed tool-calls).
 
-Ce document fournit les spécifications techniques exhaustives, les signatures d'API, l'arborescence des fichiers et la matrice des tests pour implémenter **`langchain.cr`**.
+This document provides the exhaustive technical specifications, API signatures, file tree, and test matrix for implementing **`langchain.cr`**.
 
 ---
 
-## Sommaire
+## Table of Contents
 
-1. [Architecture Générale & Arborescence des Fichiers](#1-architecture-générale--arborescence-des-fichiers)
-2. [Spécifications Techniques des Modules Cibles](#2-spécifications-techniques-des-modules-cibles)
-   - [2.1 Système de Messages & Métadonnées](#21-système-de-messages--métadonnées)
-   - [2.2 LCEL Typé : `Runnable(Input, Output)`](#22-lcel-typé--runnableinput-output)
+1. [General Architecture & File Tree](#1-general-architecture--file-tree)
+2. [Technical Specifications of the Target Modules](#2-technical-specifications-of-the-target-modules)
+   - [2.1 Message System & Metadata](#21-message-system--metadata)
+   - [2.2 Typed LCEL: `Runnable(Input, Output)`](#22-typed-lcel-runnableinput-output)
    - [2.3 Prompts & Templates](#23-prompts--templates)
-   - [2.4 Modèles de Langage & Streaming](#24-modèles-de-langage--streaming)
-   - [2.5 Adaptateurs Fournisseurs (Providers)](#25-adaptateurs-fournisseurs-providers)
-   - [2.6 DSL d'Outils (Tools) & Schémas JSON](#26-dsl-doutils-tools--schémas-json)
-   - [2.7 Structured Output Type-Safe](#27-structured-output-type-safe)
-   - [2.8 Pipeline RAG (Documents, Splitters, Embeddings, Stores)](#28-pipeline-rag-documents-splitters-embeddings-stores)
-   - [2.9 Agents Autonomes & Middlewares](#29-agents-autonomes--middlewares)
-   - [2.10 Client MCP (Model Context Protocol)](#210-client-mcp-model-context-protocol)
-   - [2.11 Mémoire de Conversation (Chat History)](#211-mémoire-de-conversation-chat-history)
-3. [Feuille de Route d'Implémentation (Sprints & Livrables)](#3-feuille-de-route-dimplémentation-sprints--livrables)
-4. [Gestion de la Concurrence, de la Mémoire & des Erreurs](#4-gestion-de-la-concurrence-de-la-mémoire--des-erreurs)
-5. [Matrice de Recette & Suites de Tests](#5-matrice-de-recette--suites-de-tests)
+   - [2.4 Language Models & Streaming](#24-language-models--streaming)
+   - [2.5 Provider Adapters](#25-provider-adapters)
+   - [2.6 Tool DSL & JSON Schemas](#26-tool-dsl--json-schemas)
+   - [2.7 Type-Safe Structured Output](#27-type-safe-structured-output)
+   - [2.8 RAG Pipeline (Documents, Splitters, Embeddings, Stores)](#28-rag-pipeline-documents-splitters-embeddings-stores)
+   - [2.9 Autonomous Agents & Middlewares](#29-autonomous-agents--middlewares)
+   - [2.10 MCP Client (Model Context Protocol)](#210-mcp-client-model-context-protocol)
+   - [2.11 Conversation Memory (Chat History)](#211-conversation-memory-chat-history)
+3. [Implementation Roadmap (Sprints & Deliverables)](#3-implementation-roadmap-sprints--deliverables)
+4. [Concurrency, Memory & Error Handling](#4-concurrency-memory--error-handling)
+5. [Acceptance Matrix & Test Suites](#5-acceptance-matrix--test-suites)
 
 ---
 
-## 1. Architecture Générale & Arborescence des Fichiers
+## 1. General Architecture & File Tree
 
-### 1.1 Namespaces et Découpage
+### 1.1 Namespaces and Breakdown
 
-Le projet s'organise autour d'un module racine `LangChain` (avec un alias `Langchain = LangChain` pour la conformité avec le nom du shard) subdivisé en sous-modules thématiques étanches :
+The project is organised around a root `LangChain` module (with an alias `Langchain = LangChain` for compliance with the shard name) subdivided into self-contained thematic submodules:
 
 ```
 LangChain
@@ -47,7 +47,7 @@ LangChain
 │   ├── OutputParsers
 │   └── Tools
 ├── Providers
-│   ├── OpenAICompatible   # générique : couvre aussi DeepSeek, Groq, OpenRouter, vLLM (changement de base_url)
+│   ├── OpenAICompatible   # generic: also covers DeepSeek, Groq, OpenRouter, vLLM (change base_url)
 │   ├── OpenAI
 │   ├── Ollama
 │   └── Anthropic
@@ -63,9 +63,9 @@ LangChain
 └── MCP
 ```
 
-> **Décision de périmètre 0.1** : il n'y a **pas** de namespace `OpenRouter` dédié — OpenRouter est un endpoint compatible OpenAI, consommé via `OpenAICompatibleChatModel` avec `base_url: "https://openrouter.ai/api/v1"`. Les `ParallelRunnable` et `RunnableFallback` (présents dans LangChain Python) sont **reportés post-0.1** pour maîtriser la surface d'API initiale.
+> **0.1 scope decision**: there is **no** dedicated `OpenRouter` namespace — OpenRouter is an OpenAI-compatible endpoint, consumed via `OpenAICompatibleChatModel` with `base_url: "https://openrouter.ai/api/v1"`. `ParallelRunnable` and `RunnableFallback` (present in LangChain Python) are **deferred to post-0.1** to keep the initial API surface under control.
 
-### 1.2 Arborescence Complète des Sources
+### 1.2 Complete Source Tree
 
 ```
 langchain.cr/
@@ -190,11 +190,11 @@ langchain.cr/
 
 ---
 
-## 2. Spécifications Techniques des Modules Cibles
+## 2. Technical Specifications of the Target Modules
 
-### 2.1 Système de Messages & Métadonnées
+### 2.1 Message System & Metadata
 
-#### Fichier : `src/langchain/core/message_role.cr`
+#### File: `src/langchain/core/message_role.cr`
 ```crystal
 module LangChain::Core
   enum MessageRole
@@ -210,7 +210,7 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/token_usage.cr`
+#### File: `src/langchain/core/token_usage.cr`
 ```crystal
 module LangChain::Core
   struct TokenUsage
@@ -226,7 +226,7 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/tool_call.cr`
+#### File: `src/langchain/core/tool_call.cr`
 ```crystal
 module LangChain::Core
   struct ToolCall
@@ -266,8 +266,8 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/message.cr`
-> **Vérifié** (compilation + round-trip JSON sous Crystal 1.18.2). La désérialisation polymorphe passe par la fabrique `Message.parse` : le constructeur généré par `JSON::Serializable` ne peut pas instancier un `struct` abstrait.
+#### File: `src/langchain/core/message.cr`
+> **Verified** (compilation + JSON round-trip under Crystal 1.18.2). Polymorphic deserialization goes through the `Message.parse` factory: the constructor generated by `JSON::Serializable` cannot instantiate an abstract `struct`.
 ```crystal
 module LangChain::Core
   abstract struct Message
@@ -279,15 +279,15 @@ module LangChain::Core
     def initialize(@role : MessageRole, @content : String)
     end
 
-    # Fabrique polymorphe : aiguille vers le sous-type selon le champ "role".
-    # Nommée `parse` pour ne pas masquer le `from_json` précisément typé
-    # (retournant `self`) que JSON::Serializable génère pour chaque sous-type.
+    # Polymorphic factory: dispatches to the subtype based on the "role" field.
+    # Named `parse` so as not to shadow the precisely typed `from_json`
+    # (returning `self`) that JSON::Serializable generates for each subtype.
     def self.parse(json : String) : Message
       from_pull(JSON::PullParser.new(json))
     end
 
-    # Rend `Array(Message).from_json` fonctionnel (redéfinit le constructeur
-    # par pull-parser, qui sinon tenterait d'allouer le struct abstrait).
+    # Makes `Array(Message).from_json` functional (redefines the constructor
+    # via the pull-parser, which would otherwise try to allocate the abstract struct).
     def self.new(pull : JSON::PullParser) : Message
       from_pull(pull)
     end
@@ -300,7 +300,7 @@ module LangChain::Core
       when "user"      then HumanMessage.from_json(raw)
       when "assistant" then AIMessage.from_json(raw)
       when "tool"      then ToolMessage.from_json(raw)
-      else                  raise ArgumentError.new("Rôle de message inconnu : #{role}")
+      else                  raise ArgumentError.new("Unknown message role: #{role}")
       end
     end
   end
@@ -337,7 +337,7 @@ module LangChain::Core
     def initialize(@delta_content : String, @tool_call_chunks : Array(ToolCallChunk)? = nil)
     end
 
-    # Fusion de deux chunks (agrégation standard côté consommateur de streaming).
+    # Merge of two chunks (standard aggregation on the streaming consumer side).
     def +(other : AIMessageChunk) : AIMessageChunk
       merged_tools = if a = @tool_call_chunks
                        if b = other.tool_call_chunks
@@ -363,57 +363,56 @@ module LangChain::Core
 end
 ```
 
-**Notes d'usage (issues de la revue)** :
-- **Relecture d'une conversation persistée** : `Message.parse(json)` (message unique) ou `Array(Message).from_json(json)` (conversation complète) — cette dernière n'est fonctionnelle que grâce à la redéfinition de `self.new(pull)`. Après `parse`, le type statique est `Message` : downcaster via `.as(AIMessage)` pour accéder à `tool_calls`.
-- **Sérialisation** : les champs nilables (`tool_calls`, `usage`, `name`) sont omis du JSON lorsqu'ils sont à `nil` — payload directement compatible avec l'API OpenAI.
-- **Piège de typage** : un littéral `[HumanMessage.new("x")]` est typé `Array(HumanMessage)`, qui n'est **pas** un `Array(Message)` (générics invariants). Annoter les littéraux (`[msg] of Message`) ou construire via `to_messages` qui caste déjà `.as(Message)`.
+**Usage notes (from the review)**:
+- **Reading back a persisted conversation**: `Message.parse(json)` (single message) or `Array(Message).from_json(json)` (complete conversation) — the latter only works thanks to the redefinition of `self.new(pull)`. After `parse`, the static type is `Message`: downcast via `.as(AIMessage)` to access `tool_calls`.
+- **Serialization**: nullable fields (`tool_calls`, `usage`, `name`) are omitted from the JSON when `nil` — payload directly compatible with the OpenAI API.
+- **Typing pitfall**: a literal `[HumanMessage.new("x")]` is typed `Array(HumanMessage)`, which is **not** an `Array(Message)` (invariant generics). Annotate literals (`[msg] of Message`) or build via `to_messages`, which already casts `.as(Message)`.
 
 ---
 
-### 2.2 LCEL Typé : `Runnable(Input, Output)`
+### 2.2 Typed LCEL: `Runnable(Input, Output)`
 
-En Crystal, l'opérateur pipe `|` est surchargé dans `Runnable(Input, Output)` pour composer des pipelines typés vérifiés au moment de la compilation.
+In Crystal, the pipe operator `|` is overloaded in `Runnable(Input, Output)` to compose typed pipelines verified at compile time.
 
-> **Règle d'or (revue)** : pour que `prompt | model | parser` compile, les **sorties de templates sont `PromptValue`** (type abstrait, cf. §2.3) et les **entrées de modèles sont `PromptValue`** (cf. §2.4). Les autres maillons (`parsers`, `retrievers`, lambdas) typent librement leurs extrémités, mais toute jonction template→modèle passe par `PromptValue`. Les générics Crystal étant invariants, une union (`Array(Message) | PromptValue`) ou un sous-type précis (`StringPromptValue`) à la place du contrat **casse la compilation du pipe** — c'est le défaut corrigé par cette version du plan.
+> **Golden rule (review)**: for `prompt | model | parser` to compile, **template outputs are `PromptValue`** (abstract type, cf. §2.3) and **model inputs are `PromptValue`** (cf. §2.4). The other links (`parsers`, `retrievers`, lambdas) type their ends freely, but every template→model junction goes through `PromptValue`. Since Crystal generics are invariant, a union (`Array(Message) | PromptValue`) or a precise subtype (`StringPromptValue`) in place of the contract **breaks pipe compilation** — this is the flaw corrected by this version of the plan.
 
-> **Streaming composé (ajout)** : `Runnable#stream(input, &block : Output ->)` —
-> API publique à bloc CAPTURÉ, déléguée au point d'extension
-> `stream_into(input, config, sink : Proc(Output, Nil))` (repli universel
-> à émission unique) ; `Chain#stream_into` négocie un fast-path delta par
-> prédicats (`chunk_producer?` / `chunk_consumer?` — NB : `responds_to?` ne
-> rétrécit pas un type module) relié par canal (`stream_chunks_channel`
-> producteur / `consume_channel` → `consume_into` consommateur).
-> `(prompt | model | StringOutputParser).stream` livre les tokens au fil de
-> l'eau ; toute autre composition se dégrade proprement. Les puits `Proc`
-> (et non des blocs à `yield`, toujours inlinés) permettent de streamer une
-> chaîne homogène (`lambda(String, String) | lambda(String, String)`) ;
-> contrepartie : `break` est interdit dans le bloc de `stream` LCEL.
+> **Composed streaming (addition)**: `Runnable#stream(input, &block : Output ->)` —
+> public API with a CAPTURED block, delegated to the extension point
+> `stream_into(input, config, sink : Proc(Output, Nil))` (universal single-emission
+> fallback); `Chain#stream_into` negotiates a delta fast-path via
+> predicates (`chunk_producer?` / `chunk_consumer?` — NB: `responds_to?` does not
+> narrow a module type) wired by channel (`stream_chunks_channel`
+> producer / `consume_channel` → `consume_into` consumer).
+> `(prompt | model | StringOutputParser).stream` delivers tokens as they
+> come; any other composition degrades gracefully. `Proc` sinks
+> (rather than `yield` blocks, which are always inlined) make it possible to stream a
+> homogeneous chain (`lambda(String, String) | lambda(String, String)`);
+> counterpart: `break` is forbidden in the LCEL `stream` block.
 >
-> **Contournement compilateur (Crystal 1.18)** : `Chain` ne dispatche
-> jamais via des ivars typées par le module (`@first : Runnable(I, M)`).
-> Le type virtuel d'une telle ivar est figé sur les implémentations
-> connues au premier typage : si une hiérarchie de classes (parsers,
-> modèles) inclut `Runnable(I, O)`, une classe générique instanciée ensuite
-> (`LambdaRunnable(I, O)`, `Chain`) est dispatchée comme un membre de la
-> hiérarchie — `model | parser` puis `model | lambda(AIMessage, String)` :
-> le second `invoke` rendait le résultat du parser (ou segfault).
-> `initialize`, instancié avec les types CONCRETS des maillons, capture
-> leurs opérations dans des `Proc` typés.
+> **Compiler workaround (Crystal 1.18)**: `Chain` never dispatches
+> via ivars typed by the module (`@first : Runnable(I, M)`).
+> The virtual type of such an ivar is frozen on the implementations
+> known at first typing: if a class hierarchy (parsers,
+> models) includes `Runnable(I, O)`, a generic class instantiated afterwards
+> (`LambdaRunnable(I, O)`, `Chain`) is dispatched as a member of the
+> hierarchy — `model | parser` then `model | lambda(AIMessage, String)`:
+> the second `invoke` returned the parser's result (or segfaulted).
+> `initialize`, instantiated with the CONCRETE types of the links, captures
+> their operations in typed `Proc`s.
 >
-> **Callbacks (ajout)** : `RunnableConfig(callbacks:)` + `RunnableEvent`
-> (Start/End/Error, tags/metadata, reprs `inspect`) — instrumentation par
-> STADES dans `Chain#invoke` : les chaînes imbriquées produisent l'arbre de
-> spans complet sans toucher aux modèles. `Tracer` prêt à l'emploi. Hors v1 :
-> événements Token, corrélation sous `batch` concurrent.
+> **Callbacks (addition)**: `RunnableConfig(callbacks:)` + `RunnableEvent`
+> (Start/End/Error, tags/metadata, `inspect` reprs) — per-STAGE instrumentation in `Chain#invoke`: nested chains produce the full
+> span tree without touching the models. Ready-to-use `Tracer`. Out of v1:
+> Token events, correlation under concurrent `batch`.
 
-#### Fichier : `src/langchain/core/runnables/config.cr`
+#### File: `src/langchain/core/runnables/config.cr`
 ```crystal
 module LangChain::Core
   struct RunnableConfig
-    getter tags : Array(String)                  # consommés par les middlewares d'agent (traçage)
-    getter metadata : Hash(String, String)       # consommés par les middlewares d'agent (traçage)
-    getter max_concurrency : Int32?              # appliqué par Runnable#batch (borne de fibers)
-    getter timeout : Time::Span?                 # appliqué par les providers (select autour de l'appel réseau)
+    getter tags : Array(String)                  # consumed by agent middlewares (tracing)
+    getter metadata : Hash(String, String)       # consumed by agent middlewares (tracing)
+    getter max_concurrency : Int32?              # applied by Runnable#batch (fiber bound)
+    getter timeout : Time::Span?                 # applied by providers (select around the network call)
 
     def initialize(
       @tags : Array(String) = [] of String,
@@ -425,10 +424,10 @@ module LangChain::Core
   end
 end
 ```
-> **Revue** : dans la v1.0, ces champs étaient déclarés mais jamais consommés. La v1.1 les raccorde — `max_concurrency` est utilisé par `batch` (§2.2), `timeout`/`tags`/`metadata` sont spécifiés au §4.1.
+> **Review**: in v1.0, these fields were declared but never consumed. v1.1 wires them up — `max_concurrency` is used by `batch` (§2.2), `timeout`/`tags`/`metadata` are specified in §4.1.
 
-#### Fichier : `src/langchain/core/runnables/runnable.cr`
-> **Vérifié** (compilation + tests d'ordre, de concurrence bornée et de propagation d'erreurs sous Crystal 1.18.2).
+#### File: `src/langchain/core/runnables/runnable.cr`
+> **Verified** (compilation + tests of ordering, bounded concurrency and error propagation under Crystal 1.18.2).
 ```crystal
 module LangChain::Core
   module Runnable(Input, Output)
@@ -436,9 +435,9 @@ module LangChain::Core
 
     DEFAULT_BATCH_CONCURRENCY = 5
 
-    # Exécution parallèle via les Fibers Crystal, à concurrence BORNÉE.
-    # Politique d'erreurs : toutes les entrées sont exécutées ; si au moins une
-    # échoue, la première exception (par index croissant) est levée à l'issue.
+    # Parallel execution via Crystal Fibers, with BOUNDED concurrency.
+    # Error policy: all inputs are executed; if at least one
+    # fails, the first exception (by increasing index) is raised at the end.
     def batch(inputs : Enumerable(Input), config : RunnableConfig? = nil) : Array(Output)
       limit = config.try(&.max_concurrency) || DEFAULT_BATCH_CONCURRENCY
       permits = Channel(Nil).new(limit)
@@ -448,18 +447,18 @@ module LangChain::Core
       channel = Channel(Tuple(Int32, Output | Exception)).new
 
       items.each_with_index do |item, idx|
-        permits.receive # attend un jeton : la concurrence ne dépasse jamais `limit`
+        permits.receive # waits for a token: concurrency never exceeds `limit`
         spawn do
           value : Output | Exception = begin
             invoke(item, config)
           rescue ex : Exception
-            ex # propagée à l'appelant via le canal, sans tuer la fiber
+            ex # propagated to the caller via the channel, without killing the fiber
           end
-          # NB : libérer le jeton AVANT l'envoi du résultat. Sinon, dès que
-          # items.size > limit, le main bloque sur permits.receive pendant que
-          # la fiber bloque sur channel.send (canal non bufferisé) — attente
-          # circulaire. Deadlock constaté par la spec `borne la concurrence`
-          # lors du Sprint 0 et corrigé depuis.
+          # NB: release the token BEFORE sending the result. Otherwise, as soon as
+          # items.size > limit, main blocks on permits.receive while
+          # the fiber blocks on channel.send (unbuffered channel) — circular
+          # wait. Deadlock observed by the `bounds concurrency` spec
+          # during Sprint 0 and fixed since.
           permits.send(nil)
           channel.send({idx, value})
         end
@@ -478,7 +477,7 @@ module LangChain::Core
       end
     end
 
-    # Surcharge de l'opérateur pipe `|`
+    # Overload of the pipe operator `|`
     def |(other : Runnable(Output, NextOutput)) forall NextOutput
       Chain(Input, Output, NextOutput).new(self, other)
     end
@@ -486,14 +485,14 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/runnables/chain.cr`
+#### File: `src/langchain/core/runnables/chain.cr`
 ```crystal
 module LangChain::Core
   class Chain(Input, Middle, Output)
     include Runnable(Input, Output)
 
-    # Implémentation actuelle : maillons capturés en `Proc` typés dans
-    # `initialize` (contournement compilateur, cf. ci-dessus) — esquisse :
+    # Current implementation: links captured as typed `Proc`s in
+    # `initialize` (compiler workaround, cf. above) — sketch:
     @first_invoke : Proc(Input, RunnableConfig?, Middle)
     @second_invoke : Proc(Middle, RunnableConfig?, Output)
 
@@ -509,19 +508,19 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/runnables/lambda.cr`
-> **Vérifié**. Le pattern initial (bloc capturé dans `initialize` + `self.new` de convenance à arité de bloc différente) **ne compile pas** (`wrong number of block parameters`) : on passe par un `Proc` positionnel.
+#### File: `src/langchain/core/runnables/lambda.cr`
+> **Verified**. The initial pattern (block captured in `initialize` + convenience `self.new` with a different block arity) **does not compile** (`wrong number of block parameters`): we go through a positional `Proc`.
 ```crystal
 module LangChain::Core
   class LambdaRunnable(Input, Output)
     include Runnable(Input, Output)
 
-    # Proc positionnel (et non bloc capturé) pour permettre le constructeur
-    # de convenance ci-dessous sans conflit d'arité de bloc.
+    # Positional Proc (not a captured block) to allow the convenience
+    # constructor below without a block-arity conflict.
     def initialize(@proc : Proc(Input, RunnableConfig?, Output))
     end
 
-    # Variante ergonomique : ignore la config.
+    # Ergonomic variant: ignores the config.
     def self.new(&block : Input -> Output)
       new(Proc(Input, RunnableConfig?, Output).new { |input, _config| block.call(input) })
     end
@@ -537,7 +536,7 @@ end
 
 ### 2.3 Prompts & Templates
 
-#### Fichier : `src/langchain/core/prompt_value.cr`
+#### File: `src/langchain/core/prompt_value.cr`
 ```crystal
 module LangChain::Core
   abstract struct PromptValue
@@ -577,12 +576,12 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/prompts/prompt_template.cr`
-> **Vérifié**. Deux correctifs de revue :
-> 1. **`Output` = `PromptValue`** (le type abstrait) et non `StringPromptValue` — les générics Crystal étant invariants, `prompt | model` ne compilerait pas si le modèle attendait `StringPromptValue` précisément. Le retour covariant `StringPromptValue` de `invoke` reste autorisé.
-> 2. **Substitution en passe unique** — les `gsub` séquentiels par variable permettaient l'injection (`{"a" => "{b}"}` re-substitué par la valeur de `b`). La forme bloc neutralise aussi l'interprétation des séquences `\1`.
+#### File: `src/langchain/core/prompts/prompt_template.cr`
+> **Verified**. Two review fixes:
+> 1. **`Output` = `PromptValue`** (the abstract type) rather than `StringPromptValue` — since Crystal generics are invariant, `prompt | model` would not compile if the model expected precisely `StringPromptValue`. The covariant `StringPromptValue` return of `invoke` remains allowed.
+> 2. **Single-pass substitution** — sequential per-variable `gsub`s allowed injection (`{"a" => "{b}"}` re-substituted with the value of `b`). The block form also neutralises interpretation of `\1` sequences.
 >
-> **Mis à jour (revue 2026-11)** : la passe unique reconnaît aussi les échappements `{{` / `}}` (accolades littérales, comme les f-strings Python) via `TOKEN_PATTERN = /\{\{|\}\}|\{([a-zA-Z0-9_]+)\}/` — `{{var}}` est le texte `{var}`, pas une variable.
+> **Updated (2026-11 review)**: the single pass also recognises `{{` / `}}` escapes (literal braces, like Python f-strings) via `TOKEN_PATTERN = /\{\{|\}\}|\{([a-zA-Z0-9_]+)\}/` — `{{var}}` is the text `{var}`, not a variable.
 ```crystal
 module LangChain::Core
   class PromptTemplate
@@ -603,8 +602,8 @@ module LangChain::Core
 
     def format(values : Hash(String, String)) : String
       validate_inputs!(values)
-      # Passe unique : une valeur contenant "{autre_var}" n'est PAS re-substituée,
-      # et une variable inconnue reste littérale.
+      # Single pass: a value containing "{other_var}" is NOT re-substituted,
+      # and an unknown variable stays literal.
       @template.gsub(VAR_PATTERN) do
         values.fetch($~[1], $~[0])
       end
@@ -632,10 +631,10 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/prompts/chat_prompt_template.cr`
-> **Vérifié** (même correctif de typage que `PromptTemplate` : `Output` = `PromptValue`). Le rôle `Tool` lève désormais explicitement au lieu d'être silencieusement rendu en `HumanMessage`.
+#### File: `src/langchain/core/prompts/chat_prompt_template.cr`
+> **Verified** (same typing fix as `PromptTemplate`: `Output` = `PromptValue`). The `Tool` role now raises explicitly instead of being silently rendered as a `HumanMessage`.
 >
-> **Mis à jour (revue 2026-11)** : les entrées sont `Array(MessageTemplate | MessagesPlaceholder)` (`getter entries` ; `message_templates` en est la vue filtrée). Un `MessagesPlaceholder("history", optional:)` insère une liste de messages, fournie à `format_messages(values, {"history" => msgs})` ou liée par `with_messages(name) { ... }` / `with_history(name, memory)` (relue à chaque rendu — l'entrée LCEL reste `Hash(String, String)`). Les gabarits sont pré-compilés à la construction.
+> **Updated (2026-11 review)**: inputs are `Array(MessageTemplate | MessagesPlaceholder)` (`entries` getter; `message_templates` is its filtered view). A `MessagesPlaceholder("history", optional:)` inserts a list of messages, provided to `format_messages(values, {"history" => msgs})` or bound via `with_messages(name) { ... }` / `with_history(name, memory)` (re-read on each render — the LCEL input remains `Hash(String, String)`). Templates are precompiled at construction.
 ```crystal
 module LangChain::Core
   class ChatPromptTemplate
@@ -662,7 +661,7 @@ module LangChain::Core
         when MessageRole::Assistant then AIMessage.new(rendered).as(Message)
         when MessageRole::Tool
           raise ArgumentError.new(
-            "Le rôle Tool n'est pas un gabarit : ajoutez des ToolMessage directement aux messages"
+            "The Tool role is not a template: add ToolMessages directly to the messages"
           )
         else
           HumanMessage.new(rendered).as(Message)
@@ -676,37 +675,37 @@ end
 
 ---
 
-### 2.4 Modèles de Langage & Streaming
+### 2.4 Language Models & Streaming
 
-#### Fichier : `src/langchain/core/language_models/base_chat_model.cr`
-> **Vérifié** (correctif majeur de revue). Le contrat LCEL du modèle est `Runnable(PromptValue, AIMessage)` : `Input` = `PromptValue` (le type abstrait), **pas** `Array(Message)` ni une union.
+#### File: `src/langchain/core/language_models/base_chat_model.cr`
+> **Verified** (major review fix). The model's LCEL contract is `Runnable(PromptValue, AIMessage)`: `Input` = `PromptValue` (the abstract type), **not** `Array(Message)` nor a union.
 >
-> **Pourquoi** : les générics Crystal sont invariants. Si le modèle exposait `Runnable(Array(Message), AIMessage)` avec une simple surcharge `invoke(PromptValue)`, l'opérateur `|` de `PromptTemplate` (qui exige `Runnable(StringPromptValue, ...)`) rejetterait le modèle — **`prompt | model` ne compilerait pas**, ce qui a été constaté à la compilation avec le design initial. Avec `Input = PromptValue` :
-> - `prompt | model | parser` compile (les templates produisent des sous-types de `PromptValue`, admis par covariance du type de retour) ;
-> - `model.invoke([...] of Message)` reste disponible via une surcharge de commodité, hors contrat LCEL.
+> **Why**: Crystal generics are invariant. If the model exposed `Runnable(Array(Message), AIMessage)` with a mere `invoke(PromptValue)` overload, `PromptTemplate`'s `|` operator (which requires `Runnable(StringPromptValue, ...)`) would reject the model — **`prompt | model` would not compile**, as observed at compile time with the initial design. With `Input = PromptValue`:
+> - `prompt | model | parser` compiles (templates produce subtypes of `PromptValue`, admitted by covariance of the return type);
+> - `model.invoke([...] of Message)` remains available via a convenience overload, outside the LCEL contract.
 ```crystal
 module LangChain::Core
   abstract class BaseChatModel
     include Runnable(PromptValue, AIMessage)
 
-    # Le contrat LCEL : l'entrée est un PromptValue (String ou Chat)
+    # The LCEL contract: the input is a PromptValue (String or Chat)
     abstract def invoke(input : PromptValue, config : RunnableConfig? = nil) : AIMessage
 
-    # Commodité (hors contrat LCEL) : accepte directement une liste de messages.
+    # Convenience (outside the LCEL contract): directly accepts a list of messages.
     def invoke(input : Array(Message), config : RunnableConfig? = nil) : AIMessage
       invoke(ChatPromptValue.new(input).as(PromptValue), config)
     end
 
-    # Streaming par bloc (itérateur avec yield). `config.timeout` s'applique
-    # au flux ; l'AIMessage final porte `usage` si le fournisseur le rapporte.
+    # Block streaming (iterator with yield). `config.timeout` applies
+    # to the stream; the final AIMessage carries `usage` if the provider reports it.
     abstract def stream(messages : Array(Message), config : RunnableConfig? = nil,
                         &block : AIMessageChunk ->) : AIMessage
 
-    # Streaming via Channel Crystal (CSP). `ChunkChannel` (sous-classe de
-    # `Channel(AIMessageChunk)`) porte l'erreur du producteur : les fragments
-    # émis sont livrés, puis `receive?` RELANCE l'exception d'origine en fin
-    # de flux (jamais avalée, jamais relancée dans la fiber). Même transport
-    # pour le protocole delta de `Chain#stream`.
+    # Streaming via a Crystal Channel (CSP). `ChunkChannel` (subclass of
+    # `Channel(AIMessageChunk)`) carries the producer's error: emitted fragments
+    # are delivered, then `receive?` RE-RAISES the original exception at the end
+    # of the stream (never swallowed, never re-raised in the fiber). Same transport
+    # for the delta protocol of `Chain#stream`.
     def stream_channel(messages : Array(Message),
                        config : RunnableConfig? = nil) : Channel(AIMessageChunk)
       channel = ChunkChannel.new(STREAM_CHANNEL_BUFFER)
@@ -715,7 +714,7 @@ module LangChain::Core
           stream(messages, config) { |chunk| channel.send(chunk) }
           channel.close
         rescue Channel::ClosedError
-          # consommateur parti
+          # consumer gone
         rescue ex
           channel.fail(ex)
         end
@@ -723,16 +722,16 @@ module LangChain::Core
       channel
     end
 
-    # Association d'outils — `tool_choice` contrôle la politique d'appel
-    # (nil = défaut API, cf. Core::ToolChoice : auto/none/required/tool).
+    # Tool binding — `tool_choice` controls the calling policy
+    # (nil = API default, cf. Core::ToolChoice: auto/none/required/tool).
     abstract def bind_tools(tools : Array(Tool), tool_choice : ToolChoice? = nil) : BaseChatModel
 
-    # Contrainte de format de sortie (json_object / json_schema, cf.
-    # Core::ResponseFormat) — concret : les modèles sans support lèvent
-    # NotImplementedError (aucun casse des implémenteurs custom).
+    # Output format constraint (json_object / json_schema, cf.
+    # Core::ResponseFormat) — concrete: models without support raise
+    # NotImplementedError (no breakage for custom implementers).
     def with_response_format(format : ResponseFormat) : BaseChatModel
       raise NotImplementedError.new(
-        "#{self.class} ne supporte pas response_format (with_response_format)")
+        "#{self.class} does not support response_format (with_response_format)")
     end
   end
 end
@@ -740,10 +739,10 @@ end
 
 ---
 
-### 2.5 Adaptateurs Fournisseurs (Providers)
+### 2.5 Provider Adapters
 
-#### Fichier : `src/langchain/providers/client_pool.cr`
-> **Vérifié** (emprunts concurrents et remplacement des connexions en échec testés). Vrai pool de connexions persistantes (`keep-alive`) : un canal borné de clients, un emprunt par fiber via `with_client`, remplacement de la connexion si une requête échoue. La version initiale (fabrique créant un client **par requête**) contredisait la promesse « keep-alive » — chaque appel aurait rouvert une connexion TCP/TLS.
+#### File: `src/langchain/providers/client_pool.cr`
+> **Verified** (concurrent borrows and replacement of failed connections tested). Real pool of persistent connections (`keep-alive`): a bounded channel of clients, one borrow per fiber via `with_client`, connection replacement if a request fails. The initial version (factory creating a client **per request**) contradicted the "keep-alive" promise — each call would have reopened a TCP/TLS connection.
 ```crystal
 module LangChain::Providers
   class ClientPool
@@ -754,14 +753,14 @@ module LangChain::Providers
       @pool_size.times { @idle.send(build_client) }
     end
 
-    # Emprunte un client (bloque si le pool est épuisé), exécute le bloc,
-    # remet le client au pool. En cas d'exception, la connexion —
-    # potentiellement corrompue — est fermée et remplacée.
+    # Borrows a client (blocks if the pool is exhausted), runs the block,
+    # returns the client to the pool. On exception, the connection —
+    # potentially corrupted — is closed and replaced.
     def with_client(&block : HTTP::Client -> T) forall T
       client = @idle.receive
       begin
         result = block.call(client)
-        @idle.send(client) # rend la connexion au pool
+        @idle.send(client) # returns the connection to the pool
         result
       rescue ex
         client.close
@@ -779,10 +778,10 @@ module LangChain::Providers
   end
 end
 ```
-> **Note** : un client `HTTP::Client` n'est pas sûr pour un usage concurrent multi-fibers — d'où l'emprunt exclusif via `with_client` plutôt qu'un simple partage.
+> **Note**: an `HTTP::Client` is not safe for concurrent multi-fiber use — hence exclusive borrowing via `with_client` rather than simple sharing.
 
-#### Fichier : `src/langchain/providers/sse_reader.cr`
-Composant autonome de parsing des flux SSE (`text/event-stream`) pour OpenAI, Ollama et Groq :
+#### File: `src/langchain/providers/sse_reader.cr`
+Standalone component for parsing SSE streams (`text/event-stream`) for OpenAI, Ollama and Groq:
 ```crystal
 module LangChain::Providers
   module SSEReader
@@ -801,8 +800,8 @@ module LangChain::Providers
 end
 ```
 
-#### Fichier : `src/langchain/providers/openai_compatible/chat_model.cr`
-> **Vérifié en intégration** (compilation du modèle complet + `prompt \| model \| parser` + `serialize_message`/`parse_chat_response` sur payload OpenAI réel, sous Crystal 1.18.2 ; accumulateur de tool-calls, `handle_errors!` et `with_retries` testés isolément). Adaptateur générique réutilisable pour OpenAI, DeepSeek, Groq, OpenRouter, vLLM et Ollama v1 (`/v1/chat/completions`).
+#### File: `src/langchain/providers/openai_compatible/chat_model.cr`
+> **Verified in integration** (compilation of the full model + `prompt \| model \| parser` + `serialize_message`/`parse_chat_response` on a real OpenAI payload, under Crystal 1.18.2; tool-call accumulator, `handle_errors!` and `with_retries` tested in isolation). Generic adapter reusable for OpenAI, DeepSeek, Groq, OpenRouter, vLLM and Ollama v1 (`/v1/chat/completions`).
 ```crystal
 module LangChain::Providers
   class OpenAICompatibleChatModel < Core::BaseChatModel
@@ -811,11 +810,11 @@ module LangChain::Providers
     property api_key : String
     property base_url : String
     property model : String
-    property temperature : Float64? # envoyé seulement si défini (modèles de raisonnement)
+    property temperature : Float64? # sent only if set (reasoning models)
     property max_tokens : Int32?
     property top_p : Float64?
     property stop : Array(String)?
-    property max_retries : Int32 = 3 # NOUVELLES tentatives : 3 → 4 requêtes au plus
+    property max_retries : Int32 = 3 # RETRY attempts: 3 → at most 4 requests
     property bound_tools : Array(Core::Tool)?
 
     def initialize(
@@ -837,7 +836,7 @@ module LangChain::Providers
       clone_model
     end
 
-    # --- Contrat LCEL (cf. §2.4) ---
+    # --- LCEL contract (cf. §2.4) ---
     def invoke(input : Core::PromptValue, config : Core::RunnableConfig? = nil) : Core::AIMessage
       payload = build_payload(input.to_messages, stream: false)
       response = @pool.with_client do |client|
@@ -849,9 +848,9 @@ module LangChain::Providers
       parse_chat_response(response.body)
     end
 
-    # --- Streaming : texte ET tool_calls (fusion par index) ---
-    # (implémentation actuelle : timeout de `config`, `StreamErrors` sur les
-    # payloads `{"error": ...}`, usage via `stream_options.include_usage`)
+    # --- Streaming: text AND tool_calls (merged by index) ---
+    # (current implementation: `config` timeout, `StreamErrors` on
+    # `{"error": ...}` payloads, usage via `stream_options.include_usage`)
     def stream(messages : Array(Core::Message), config : Core::RunnableConfig? = nil,
                &block : Core::AIMessageChunk ->) : Core::AIMessage
       payload = build_payload(messages, stream: true)
@@ -868,7 +867,7 @@ module LangChain::Providers
             delta = event["choices"]?.try(&.[0]?).try(&.["delta"]?)
             next unless delta
 
-            # Fragments de texte
+            # Text fragments
             if text = delta["content"]?.try(&.as_s?)
               unless text.empty?
                 full_content << text
@@ -876,8 +875,8 @@ module LangChain::Providers
               end
             end
 
-            # Fragments d'appels d'outils : id et name arrivent sur le premier
-            # fragment, les arguments sont concaténés fragment par fragment.
+            # Tool-call fragments: id and name arrive on the first
+            # fragment, arguments are concatenated fragment by fragment.
             if tcs = delta["tool_calls"]?.try(&.as_a?)
               chunks = Array(Core::ToolCallChunk).new
               tcs.each do |tc|
@@ -910,7 +909,7 @@ module LangChain::Providers
       Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls)
     end
 
-    # --- Erreurs & retries ---
+    # --- Errors & retries ---
     private def handle_errors!(response : HTTP::Client::Response) : Nil
       return if response.status.success?
       case response.status_code
@@ -920,9 +919,9 @@ module LangChain::Providers
       end
     end
 
-    # Backoff exponentiel + jitter ; respecte l'en-tête Retry-After (429),
-    # plafonné à `max_retry_delay` (30 s). Après `max_retries` NOUVELLES
-    # tentatives, `handle_errors!` lève l'erreur typée.
+    # Exponential backoff + jitter; honours the Retry-After header (429),
+    # capped at `max_retry_delay` (30 s). After `max_retries` RETRY
+    # attempts, `handle_errors!` raises the typed error.
     private def with_retries(&block : -> HTTP::Client::Response) : HTTP::Client::Response
       attempt = 0
       base_delay = 0.5_f64
@@ -952,10 +951,10 @@ module LangChain::Providers
       if temperature = @temperature
         payload["temperature"] = JSON::Any.new(temperature)
       end
-      # Garde via variable locale : `... if @ivar` seul ne rétrécit pas le type
-      # nilable dans l'expression (constaté à la compilation lors de la revue).
+      # Guard via a local variable: `... if @ivar` alone does not narrow the
+      # nullable type in the expression (observed at compile time during the review).
       if max_tokens = @max_tokens
-        # `max_tokens_key` : "max_tokens" (compatibles) ou
+        # `max_tokens_key`: "max_tokens" (compatible models) or
         # "max_completion_tokens" (OpenAIChatModel)
         payload[max_tokens_key] = JSON::Any.new(max_tokens)
       end
@@ -971,7 +970,7 @@ module LangChain::Providers
       payload
     end
 
-    # Sérialise un Message vers le format OpenAI (dispatch sur le type dynamique).
+    # Serializes a Message to the OpenAI format (dispatch on the dynamic type).
     private def serialize_message(message : Core::Message) : JSON::Any
       base = {
         "role"    => JSON::Any.new(message.role.to_s),
@@ -1013,16 +1012,16 @@ module LangChain::Providers
   end
 end
 ```
-> **Notes** :
-> - `JSON.parse(tc.to_json)` évite de décrire à la main la conversion `ToolCall` → `JSON::Any` ; si le coût de ce double passage devient mesurable, une construction manuelle remplacera cette astuce.
-> - La surcharge `invoke(Array(Message))` de `BaseChatModel` (§2.4) couvre l'appel direct `model.invoke([...] of Message)`.
+> **Notes**:
+> - `JSON.parse(tc.to_json)` avoids hand-writing the `ToolCall` → `JSON::Any` conversion; if the cost of this double pass becomes measurable, a manual construction will replace this trick.
+> - The `invoke(Array(Message))` overload of `BaseChatModel` (§2.4) covers the direct call `model.invoke([...] of Message)`.
 > - OpenRouter : `OpenAICompatibleChatModel.new("anthropic/claude-…", base_url: "https://openrouter.ai/api/v1", api_key: ENV["OPENROUTER_API_KEY"])`.
 
 ---
 
-### 2.6 DSL d'Outils (Tools) & Schémas JSON
+### 2.6 Tool DSL & JSON Schemas
 
-#### Fichier : `src/langchain/core/tools/base_tool.cr`
+#### File: `src/langchain/core/tools/base_tool.cr`
 ```crystal
 module LangChain::Core
   abstract class Tool
@@ -1045,8 +1044,8 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/core/tools/tool_registry.cr`
-> *(La v1.0 du plan présentait ce contenu sous le fichier `dsl.cr` ; `tool_registry.cr` est le bon emplacement. Le fichier `dsl.cr`, livré au Sprint 2, fournira des macros générant automatiquement le squelette ci-dessous — nom, description, schéma et `Args` sérializable.)*
+#### File: `src/langchain/core/tools/tool_registry.cr`
+> *(Version 1.0 of the plan presented this content under the `dsl.cr` file; `tool_registry.cr` is the right location. The `dsl.cr` file, delivered in Sprint 2, will provide macros automatically generating the skeleton below — name, description, schema and serializable `Args`.)*
 ```crystal
 module LangChain::Core
   class ToolRegistry
@@ -1072,7 +1071,7 @@ module LangChain::Core
 end
 ```
 
-Exemple d'utilisation :
+Example of use:
 ```crystal
 class CalculatorTool < LangChain::Core::Tool
   def name : String
@@ -1080,14 +1079,14 @@ class CalculatorTool < LangChain::Core::Tool
   end
 
   def description : String
-    "Effectue une opération mathématique simple (addition, soustraction, multiplication, division)."
+    "Performs a simple mathematical operation (addition, subtraction, multiplication, division)."
   end
 
   def parameters_schema : JSON::Any
     JSON.parse(%({
       "type": "object",
       "properties": {
-        "expression": {"type": "string", "description": "L'expression à évaluer, ex: 2 + 2"}
+        "expression": {"type": "string", "description": "The expression to evaluate, e.g. 2 + 2"}
       },
       "required": ["expression"]
     }))
@@ -1100,7 +1099,7 @@ class CalculatorTool < LangChain::Core::Tool
 
   def call(args_json : String) : String
     args = Args.from_json(args_json)
-    # Calcul sécurisé
+    # Safe computation
     "42"
   end
 end
@@ -1108,10 +1107,10 @@ end
 
 ---
 
-### 2.7 Structured Output Type-Safe
+### 2.7 Type-Safe Structured Output
 
-Permet d'extraire des objets métier fortement typés en exploitant `T.from_json` :
-> **Ajusté lors de la revue** : `Input` = `PromptValue` (composable après n'importe quel template via `|`), l'ivar inutilisé `@target_type` est supprimé, et `sanitize_json` gère les clôtures Markdown sans tag `json` ainsi que le JSON noyé dans du texte.
+Makes it possible to extract strongly typed domain objects by exploiting `T.from_json`:
+> **Adjusted during the review**: `Input` = `PromptValue` (composable after any template via `|`), the unused `@target_type` ivar is removed, and `sanitize_json` handles Markdown fences without a `json` tag as well as JSON embedded in text.
 
 ```crystal
 module LangChain::Core
@@ -1123,7 +1122,7 @@ module LangChain::Core
 
     def invoke(input : PromptValue, config : RunnableConfig? = nil) : T
       prompt_system = SystemMessage.new(
-        "Vous devez répondre STRICTEMENT avec un objet JSON conforme sans aucun formatage Markdown."
+        "You must reply STRICTLY with a compliant JSON object without any Markdown formatting."
       )
       all_messages = ([prompt_system.as(Message)] + input.to_messages)
       ai_response = @model.invoke(ChatPromptValue.new(all_messages).as(PromptValue), config)
@@ -1133,11 +1132,11 @@ module LangChain::Core
 
     private def sanitize_json(raw : String) : String
       cleaned = raw.strip
-      # Clôtures Markdown ```json ... ``` ou ``` ... ```
+      # Markdown fences ```json ... ``` or ``` ... ```
       if cleaned.starts_with?("```")
         cleaned = cleaned.sub(/^```[a-zA-Z]*\s*/, "").sub(/```\s*$/, "")
       end
-      # JSON noyé dans du texte : on isole le premier objet complet.
+      # JSON embedded in text: isolate the first complete object.
       if (start = cleaned.index('{')) && (finish = cleaned.rindex('}')) && start < finish
         cleaned = cleaned[start..finish]
       end
@@ -1147,43 +1146,43 @@ module LangChain::Core
 end
 ```
 
-> **Mis à jour (revue 2026-11)** : l'assainissement vit dans `Core::JsonSanitizer` (partagé avec `JsonOutputParser`) et retient la structure ouverte EN PREMIER (`{` ou `[`) — un tableau d'objets `[{...}, {...}]` n'est plus tronqué en `{...},{...}`. En mode natif, les messages initiaux sont une copie (`to_messages.dup`) : la boucle de réparation ne modifie plus le prompt de l'appelant.
-> **Fait** : `StructuredOutputRunnable(T).new(model, native: true)` délègue
-> la contrainte à l'API via `with_response_format(ResponseFormat.for(T))`
-> (OpenAI `json_schema`, Anthropic `output_config`) — prompt système
-> conservé comme mode par défaut. T doit inclure `WithJsonSchema` (garde à
-> la compilation sur `native`).
+> **Updated (2026-11 review)**: sanitisation lives in `Core::JsonSanitizer` (shared with `JsonOutputParser`) and keeps the FIRST opened structure (`{` or `[`) — an array of objects `[{...}, {...}]` is no longer truncated to `{...},{...}`. In native mode, the initial messages are a copy (`to_messages.dup`): the repair loop no longer mutates the caller's prompt.
+> **Done**: `StructuredOutputRunnable(T).new(model, native: true)` delegates
+> the constraint to the API via `with_response_format(ResponseFormat.for(T))`
+> (OpenAI `json_schema`, Anthropic `output_config`) — system prompt
+> kept as the default mode. T must include `WithJsonSchema` (compile-time
+> guard on `native`).
 >
-> **Fait (suite)** : le générateur produit directement le format strict
-> (`json_schema(strict: true)`) — tous les champs requis, nilables et champs
-> à défaut en union `type: [T, "null"]` (fidèle aux capacités de
-> `from_json` : `nil` / défaut conservé), `additionalProperties: false`.
-> `JsonSchemaStrictifier` reste pour les schémas bruts (idempotent sur les
-> schémas déjà stricts).
+> **Done (continued)**: the generator directly produces the strict format
+> (`json_schema(strict: true)`) — all required fields, nullable fields and fields
+> with defaults as a `type: [T, "null"]` union (faithful to the capabilities of
+> `from_json`: `nil` / default preserved), `additionalProperties: false`.
+> `JsonSchemaStrictifier` remains for raw schemas (idempotent on already
+> strict schemas).
 >
-> **Fait (outils stricts)** : `Tool#strict?` (drapeau par outil) —
-> `TypedTool` génère alors le schéma strict ; OpenAI sérialise
-> `function.strict` avec les unions (Structured Outputs), Anthropic
-> `tools[].strict` avec la forme « à omission » produite par
-> `JsonSchemaStrictifier.omission_form` (required partiel, sans unions —
-> forme des exemples officiels du strict tool use).
+> **Done (strict tools)**: `Tool#strict?` (per-tool flag) —
+> `TypedTool` then generates the strict schema; OpenAI serializes
+> `function.strict` with unions (Structured Outputs), Anthropic
+> `tools[].strict` with the "omission" form produced by
+> `JsonSchemaStrictifier.omission_form` (partial required, no unions —
+> form of the official strict tool use examples).
 >
-> **Fait (réparation)** : `StructuredOutputRunnable(T).new(model,
-> repair_attempts: 2)` — sur échec de parsing, la réponse fautive et
-> l'erreur sont réinjectées au modèle (pattern OutputFixingParser) ;
-> à l'épuisement, `OutputParserError` portant la cause. `0` désactive.
+> **Done (repair)**: `StructuredOutputRunnable(T).new(model,
+> repair_attempts: 2)` — on parsing failure, the faulty response and
+> the error are fed back to the model (OutputFixingParser pattern);
+> on exhaustion, `OutputParserError` carrying the cause. `0` disables it.
 
 ---
 
-### 2.8 Pipeline RAG (Documents, Splitters, Embeddings, Stores)
+### 2.8 RAG Pipeline (Documents, Splitters, Embeddings, Stores)
 
-> **Fait (filtres)** : `MetadataFilter = Hash(String, JSON::Any)` (ET
-> d'égalité structurelle) — `similarity_search(query, k, filter:)` en
-> PRÉ-filtrage (retour `[]` sans appel d'embedding si aucun candidat),
-> top-k parmi les filtrés ; `as_retriever(k:, filter:)` propage le filtre
-> dans les chaînes LCEL.
+> **Done (filters)**: `MetadataFilter = Hash(String, JSON::Any)` (AND
+> of structural equality) — `similarity_search(query, k, filter:)` as
+> PRE-filtering (returns `[]` without an embedding call if no candidate),
+> top-k among the filtered; `as_retriever(k:, filter:)` propagates the filter
+> into LCEL chains.
 
-#### Fichier : `src/langchain/core/documents/document.cr`
+#### File: `src/langchain/core/documents/document.cr`
 ```crystal
 module LangChain::Core
   struct Document
@@ -1199,8 +1198,8 @@ module LangChain::Core
 end
 ```
 
-#### Fichier : `src/langchain/rag/text_splitters/recursive_splitter.cr`
-Portage du `RecursiveCharacterTextSplitter` de LangChain :
+#### File: `src/langchain/rag/text_splitters/recursive_splitter.cr`
+Port of LangChain's `RecursiveCharacterTextSplitter`:
 ```crystal
 module LangChain::RAG
   class RecursiveCharacterTextSplitter
@@ -1230,17 +1229,17 @@ module LangChain::RAG
     end
 
     private def split_text_internal(text : String, seps : Array(String)) : Array(String)
-      # Algorithme de scission récursive selon la taille maximale
-      # [implémentation complète détaillée au Sprint 3]
+      # Recursive splitting algorithm according to the maximum size
+      # [full implementation detailed in Sprint 3]
     end
   end
 end
 ```
 
-> **Mis à jour (revue 2026-11)** : `TextSplitter#keep_separator?` (défaut `true` pour `RecursiveCharacterTextSplitter` / `MarkdownTextSplitter`, `false` pour `CharacterTextSplitter`, comme LangChain.py) rattache le séparateur au segment suivant — un chunk Markdown commençant à un titre garde son `# ` ; la refusion se fait alors sans séparateur additionnel. `split_documents` dérive un id unique par chunk (`"<id>:<rang>"`) au lieu de dupliquer l'id du document.
+> **Updated (2026-11 review)**: `TextSplitter#keep_separator?` (default `true` for `RecursiveCharacterTextSplitter` / `MarkdownTextSplitter`, `false` for `CharacterTextSplitter`, as in LangChain.py) attaches the separator to the following segment — a Markdown chunk starting at a heading keeps its `# `; merging then happens without an additional separator. `split_documents` derives a unique id per chunk (`"<id>:<rank>"`) instead of duplicating the document id.
 
-#### Fichier : `src/langchain/rag/vector_stores/in_memory_vector_store.cr`
-Magasin vectoriel in-memory utilisant la similarité cosinus native :
+#### File: `src/langchain/rag/vector_stores/in_memory_vector_store.cr`
+In-memory vector store using native cosine similarity:
 ```crystal
 module LangChain::RAG
   class InMemoryVectorStore
@@ -1281,8 +1280,8 @@ module LangChain::RAG
 end
 ```
 
-#### Fichier : `src/langchain/rag/retrievers/vector_retriever.cr`
-Exposition du magasin vectoriel en tant que `Runnable(String, Array(Core::Document))`, composable dans une chaîne LCEL de RAG :
+#### File: `src/langchain/rag/retrievers/vector_retriever.cr`
+Exposing the vector store as a `Runnable(String, Array(Core::Document))`, composable in an LCEL RAG chain:
 ```crystal
 module LangChain::RAG
   class VectorRetriever
@@ -1300,18 +1299,17 @@ end
 
 ---
 
-### 2.9 Agents Autonomes & Middlewares
+### 2.9 Autonomous Agents & Middlewares
 
-> **Fait (streaming)** : `ToolCallingAgent#run_stream` — événements
-> `AgentStreamEvent` (`TextDelta`, `ToolCallRequested`, `ToolResult`,
-> `Final`) au fil de l'eau ; `run` et `run_stream` partagent un
-> `execute(..., streaming)` à sémantique strictement identique (re-binding
-> des outils par exécution, mémoire différée au succès, middlewares,
-> itérations max). `AgentExecutor#run_stream` délègue ; `Runnable#stream`
-> LCEL reste le repli dégradé (les événements d'agent ne sont pas des
-> `AIMessage`).
+> **Done (streaming)**: `ToolCallingAgent#run_stream` — `AgentStreamEvent`
+> events (`TextDelta`, `ToolCallRequested`, `ToolResult`,
+> `Final`) as they arrive; `run` and `run_stream` share an
+> `execute(..., streaming)` with strictly identical semantics (tool re-binding
+> per execution, memory deferred until success, middlewares,
+> max iterations). `AgentExecutor#run_stream` delegates; the LCEL `Runnable#stream`
+> remains the degraded fallback (agent events are not `AIMessage`s).
 
-#### Fichier : `src/langchain/agents/state.cr`
+#### File: `src/langchain/agents/state.cr`
 ```crystal
 module LangChain::Agents
   class AgentState
@@ -1331,8 +1329,8 @@ module LangChain::Agents
 end
 ```
 
-#### Fichier : `src/langchain/agents/middleware.cr`
-Système d'interception (logging, gardes, limitations) :
+#### File: `src/langchain/agents/middleware.cr`
+Interception system (logging, guards, limits):
 ```crystal
 module LangChain::Agents
   abstract class AgentMiddleware
@@ -1342,8 +1340,8 @@ module LangChain::Agents
 end
 ```
 
-#### Fichier : `src/langchain/agents/tool_calling_agent.cr`
-Boucle d'exécution ReAct autonome avec résolution récursive des appels d'outils. Accepte une `BaseChatHistory?` optionnelle (cf. §2.11) pour la continuité entre sessions :
+#### File: `src/langchain/agents/tool_calling_agent.cr`
+Autonomous ReAct execution loop with recursive resolution of tool calls. Accepts an optional `BaseChatHistory?` (cf. §2.11) for continuity between sessions:
 ```crystal
 module LangChain::Agents
   class ToolCallingAgent
@@ -1359,11 +1357,11 @@ module LangChain::Agents
       @tool_choice : Core::ToolChoice? = nil,
       @handle_tool_errors : Bool = true
     )
-      # Revue : les outils sont re-liés à chaque `run` (un outil enregistré
-      # tardivement reste exposé au modèle).
-      # Revue : un `tool_choice` contraignant (`required`, outil forcé) ne
-      # vaut que pour le 1er tour — relâché ensuite en `auto` (flag
-      # `disable_parallel_tool_use` conservé), sinon aucune réponse finale.
+      # Review: tools are re-bound on each `run` (a tool registered
+      # late stays exposed to the model).
+      # Review: a constraining `tool_choice` (`required`, forced tool) only
+      # applies to the 1st turn — relaxed to `auto` afterwards (flag
+      # `disable_parallel_tool_use` preserved), otherwise no final answer.
     end
 
     def run(user_prompt : String, system_prompt : String? = nil) : Core::AIMessage
@@ -1372,7 +1370,7 @@ module LangChain::Agents
         state.messages << Core::SystemMessage.new(sys)
       end
 
-      # Mémoire : contexte des tours précédents, puis enregistrement de ce tour
+      # Memory: context of previous turns, then recording of this turn
       if history = @history
         history.messages.each { |m| state.messages << m }
         history.add_message(Core::HumanMessage.new(user_prompt))
@@ -1382,27 +1380,27 @@ module LangChain::Agents
       loop do
         state.iteration += 1
         if state.iteration > state.max_iterations
-          raise Errors::AgentMaxIterationsError.new("Nombre d'itérations maximum atteint (#{state.max_iterations})")
+          raise Errors::AgentMaxIterationsError.new("Maximum number of iterations reached (#{state.max_iterations})")
         end
 
         @middlewares.each(&.before_step(state))
 
-        # Appel LLM avec transmission des outils (surcharge commodité Array(Message), cf. §2.4)
+        # LLM call with tools passed (Array(Message) convenience overload, cf. §2.4)
         ai_message = @model_with_tools.invoke(state.messages)
         state.messages << ai_message
 
         @middlewares.each(&.after_step(state, ai_message))
 
-        # Si l'IA n'appelle pas d'outils, la réponse finale est prête
+        # If the AI calls no tools, the final answer is ready
         unless ai_message.has_tool_calls?
           @history.try(&.add_message(ai_message))
           return ai_message
         end
 
-        # Exécution des outils requis. `handle_tool_errors` (défaut) :
-        # ToolExecutionError / ToolNotFoundError → ToolMessage d'erreur
-        # (`status: Error` → Anthropic `tool_result.is_error`) renvoyé au
-        # modèle (il se corrige) ; pannes d'infra propagées.
+        # Execution of the required tools. `handle_tool_errors` (default):
+        # ToolExecutionError / ToolNotFoundError → error ToolMessage
+        # (`status: Error` → Anthropic `tool_result.is_error`) returned to the
+        # model (it corrects itself); infrastructure failures propagate.
         ai_message.tool_calls.not_nil!.each do |tc|
           tool_result = @tools.execute(tc.function.name, tc.function.arguments)
           tool_msg = Core::ToolMessage.new(tool_result, tool_call_id: tc.id, name: tc.function.name)
@@ -1416,45 +1414,45 @@ end
 
 ---
 
-### 2.10 Client MCP (Model Context Protocol)
+### 2.10 MCP Client (Model Context Protocol)
 
-Permet d'exposer des outils fournis par des serveurs MCP (stdio ou HTTP/SSE) directement dans `langchain.cr` :
+Makes it possible to expose tools provided by MCP servers (stdio or HTTP/SSE) directly in `langchain.cr`:
 
 ```crystal
 module LangChain::MCP
   class MCPClient
-    # Dialogue JSON-RPC 2.0 sur Stdio
+    # JSON-RPC 2.0 dialogue over Stdio
     def initialize(@command : String, @args : Array(String) = [] of String)
     end
 
     def list_tools : Array(Core::Tool)
-      # Appel "tools/list" et instanciation dynamique de wrappers Core::Tool
+      # "tools/list" call and dynamic instantiation of Core::Tool wrappers
     end
   end
 end
 ```
 
-> **Implémenté** (`src/langchain/mcp/client.cr`, stdio) : handshake `initialize` → `notifications/initialized` ; appariement des réponses par `id` ; fiber de lecture UNIQUE alimentant un canal (après un `MCPTimeoutError`, la réponse tardive est ignorée — le client reste synchronisé) ; requêtes initiées par le serveur répondues (`ping` → `{}`, autres → `-32601`), jamais confondues avec la réponse attendue ; pagination `nextCursor` dans `list_tools` ; texte des résultats `isError` ; `close` sans verrou (débloque une requête en attente) puis `terminate` + `wait` du processus fils.
+> **Implemented** (`src/langchain/mcp/client.cr`, stdio): `initialize` → `notifications/initialized` handshake; response matching by `id`; a SINGLE reader fiber feeding a channel (after an `MCPTimeoutError`, the late response is ignored — the client stays in sync); server-initiated requests answered (`ping` → `{}`, others → `-32601`), never confused with the expected response; `nextCursor` pagination in `list_tools`; `isError` result text; lock-free `close` (unblocks a pending request) then child-process `terminate` + `wait`.
 
 ---
 
-### 2.11 Mémoire de Conversation (Chat History)
+### 2.11 Conversation Memory (Chat History)
 
-> **Fait (persistance)** : `Memory::FileChatHistory.new(path, window: nil)` —
-> source de vérité fichier JSON, réécriture COMPLÈTE atomique à chaque
-> mutation (temporaire même répertoire + `File.rename`), mutex multi-fibers,
-> fenêtre optionnelle (le fichier garde tout, `messages` expose les `window`
-> derniers), `Errors::PersistenceError` sur fichier corrompu/illisible.
-> Non-objectifs : SQLite/Redis (shards compagnons sur ce pattern),
+> **Done (persistence)**: `Memory::FileChatHistory.new(path, window: nil)` —
+> JSON file as source of truth, COMPLETE atomic rewrite on each
+> mutation (temporary file in the same directory + `File.rename`), multi-fiber mutex,
+> optional window (the file keeps everything, `messages` exposes the last
+> `window`), `Errors::PersistenceError` on a corrupt/unreadable file.
+> Non-goals: SQLite/Redis (companion shards on this pattern),
 > multi-sessions, JSONL append.
-> **Mis à jour (revue 2026-11)** : `FileChatHistory` surcharge `add_messages`
-> et `from_json` (UNE réécriture atomique ; échec → historique précédent
-> intact, au lieu du `clear` + N `add_message` du contrat de base) ;
-> `messages` retourne une copie lue sous verrou.
+> **Updated (2026-11 review)**: `FileChatHistory` overrides `add_messages`
+> and `from_json` (ONE atomic rewrite; failure → previous history
+> intact, instead of the base contract's `clear` + N `add_message`);
+> `messages` returns a copy read under lock.
 
-Module présent dans l'arborescence depuis la v1.0 du plan mais sans spécification ni livrable — la revue l'a réintégré au périmètre (Sprint 4). La persistance s'appuie sur la fabrique polymorphe `Message.parse` / `Array(Message).from_json` (§2.1).
+Module present in the tree since v1.0 of the plan but with no specification or deliverable — the review brought it back into scope (Sprint 4). Persistence relies on the polymorphic `Message.parse` / `Array(Message).from_json` factory (§2.1).
 
-#### Fichier : `src/langchain/memory/base_chat_history.cr`
+#### File: `src/langchain/memory/base_chat_history.cr`
 ```crystal
 module LangChain::Memory
   abstract class BaseChatHistory
@@ -1466,13 +1464,13 @@ module LangChain::Memory
       msgs.each { |m| add_message(m) }
     end
 
-    # Sérialisation pour persistance (fichier, Redis, ...)
+    # Serialization for persistence (file, Redis, ...)
     def to_json : String
       messages.to_json
     end
 
-    # Chargement DANS cette instance (via la fabrique polymorphe, §2.1) —
-    # `WindowBufferMemory` conserve ainsi sa fenêtre glissante au chargement.
+    # Loading INTO this instance (via the polymorphic factory, §2.1) —
+    # `WindowBufferMemory` thus keeps its sliding window on loading.
     def from_json(json : String) : self
       parsed = Array(Core::Message).from_json(json)
       clear
@@ -1483,7 +1481,7 @@ module LangChain::Memory
 end
 ```
 
-#### Fichier : `src/langchain/memory/in_memory_chat_history.cr`
+#### File: `src/langchain/memory/in_memory_chat_history.cr`
 ```crystal
 module LangChain::Memory
   class InMemoryChatHistory < BaseChatHistory
@@ -1500,8 +1498,8 @@ module LangChain::Memory
 end
 ```
 
-#### Fichier : `src/langchain/memory/window_buffer_memory.cr`
-Ne conserve que les `k` derniers échanges (contrôle du contexte et des coûts) :
+#### File: `src/langchain/memory/window_buffer_memory.cr`
+Keeps only the last `k` exchanges (context and cost control):
 ```crystal
 module LangChain::Memory
   class WindowBufferMemory < BaseChatHistory
@@ -1522,91 +1520,91 @@ module LangChain::Memory
   end
 end
 ```
-> **Intégration agent** : `ToolCallingAgent` accepte une `BaseChatHistory?` optionnelle ; avant l'appel modèle, l'historique est prépendé aux messages de la session en cours.
+> **Agent integration**: `ToolCallingAgent` accepts an optional `BaseChatHistory?`; before the model call, the history is prepended to the messages of the current session.
 
 ---
 
-## 3. Feuille de Route d'Implémentation (Sprints & Livrables)
+## 3. Implementation Roadmap (Sprints & Deliverables)
 
 ```mermaid
 gantt
-    title Planning de Développement de langchain.cr
+    title langchain.cr Development Plan
     dateFormat  YYYY-MM-DD
-    section Phase 0 : Fondations
-    Cœur & Messages (Core)       :s0_1, 2026-10-24, 2d
-    Prompts & Gabarits           :s0_2, after s0_1, 2d
+    section Phase 0: Foundations
+    Core & Messages              :s0_1, 2026-10-24, 2d
+    Prompts & Templates          :s0_2, after s0_1, 2d
     LCEL & Runnables             :s0_3, after s0_2, 3d
-    section Phase 1 : Providers
+    section Phase 1: Providers
     ClientPool & SSEReader       :s1_1, after s0_3, 2d
     OpenAI & Compatible          :s1_2, after s1_1, 3d
-    Ollama Local                 :s1_3, after s1_2, 2d
+    Local Ollama                 :s1_3, after s1_2, 2d
     Anthropic Messages API       :s1_4, after s1_3, 3d
-    section Phase 2 : Outils
+    section Phase 2: Tools
     BaseTool & ToolRegistry      :s2_1, after s1_4, 2d
     Structured Output            :s2_2, after s2_1, 2d
-    section Phase 3 : RAG
+    section Phase 3: RAG
     Documents & TextSplitters    :s3_1, after s2_2, 3d
     InMemoryVectorStore          :s3_2, after s3_1, 3d
-    section Phase 4 : Agents
+    section Phase 4: Agents
     AgentState & Middlewares     :s4_1, after s3_2, 2d
     ToolCallingAgent ReAct Loop  :s4_2, after s4_1, 3d
-    Mémoire de Conversation      :s4_2b, after s4_2, 1d
+    Conversation Memory          :s4_2b, after s4_2, 1d
     MCP Client                   :s4_3, after s4_2b, 3d
-    section Phase 5 : Recette
-    Exemples & Benchmarks        :s5_1, after s4_3, 3d
+    section Phase 5: Acceptance
+    Examples & Benchmarks        :s5_1, after s4_3, 3d
     Documentation & Shards       :s5_2, after s5_1, 2d
 ```
 
-### Sprint 0 : Cœur & Contrats Typés (Phase 0)
-- **Objectif** : Avoir les structures fondamentales de messages, prompts et chaînes de composition LCEL validées par `crystal spec`.
-- **Livrables** :
+### Sprint 0: Core & Typed Contracts (Phase 0)
+- **Goal**: Have the fundamental structures for messages, prompts and LCEL composition chains validated by `crystal spec`.
+- **Deliverables**:
   1. `src/langchain/core/message_role.cr`
   2. `src/langchain/core/token_usage.cr`
   3. `src/langchain/core/tool_call.cr`
-  4. `src/langchain/core/message.cr` (avec fabrique polymorphe `Message.parse`)
+  4. `src/langchain/core/message.cr` (with the polymorphic `Message.parse` factory)
   5. `src/langchain/core/prompt_value.cr`
   6. `src/langchain/core/prompts/prompt_template.cr`
   7. `src/langchain/core/prompts/chat_prompt_template.cr`
   8. `src/langchain/core/runnables/runnable.cr`, `chain.cr`, `lambda.cr`
   9. `src/langchain/core/output_parsers/string_parser.cr`, `json_parser.cr`
   10. `src/langchain/errors.cr`
-  11. `.github/workflows/ci.yml` — **CI dès le Sprint 0** (`crystal spec` + `crystal tool format --check` à chaque push)
-- **Critères d'Acceptation** :
-  - `prompt | parser` compile et fonctionne (contrats typés sur `PromptValue`, cf. §2.3/§2.4). Performance : critère différé au benchmark du Sprint 5.
-  - Substitution de variables **en passe unique** : une valeur contenant `{autre_var}` n'est pas re-substituée ; levée d'exception claire si variable déclarée absente.
-  - Sérialisation JSON de tous les types de messages **et relecture polymorphe** : `Message.parse` et `Array(Message).from_json` restituent les bons sous-types (round-trip complet testé).
+  11. `.github/workflows/ci.yml` — **CI from Sprint 0** (`crystal spec` + `crystal tool format --check` on every push)
+- **Acceptance Criteria**:
+  - `prompt | parser` compiles and works (typed contracts on `PromptValue`, cf. §2.3/§2.4). Performance: criterion deferred to the Sprint 5 benchmark.
+  - Variable substitution **in a single pass**: a value containing `{other_var}` is not re-substituted; clear exception raised if a declared variable is missing.
+  - JSON serialization of all message types **and polymorphic reading back**: `Message.parse` and `Array(Message).from_json` return the right subtypes (full round-trip tested).
 
-### Sprint 1 : Fournisseurs & Streaming SSE (Phase 1)
-- **Objectif** : Connecter `langchain.cr` à de véritables APIs LLM (OpenAI, Ollama, Anthropic) avec support complet du streaming.
-- **Livrables** :
-  1. `src/langchain/providers/client_pool.cr` (vrai pool keep-alive, cf. §2.5)
+### Sprint 1: Providers & SSE Streaming (Phase 1)
+- **Goal**: Connect `langchain.cr` to real LLM APIs (OpenAI, Ollama, Anthropic) with full streaming support.
+- **Deliverables**:
+  1. `src/langchain/providers/client_pool.cr` (real keep-alive pool, cf. §2.5)
   2. `src/langchain/providers/sse_reader.cr`
   3. `src/langchain/providers/openai_compatible/`
   4. `src/langchain/providers/openai/`
   5. `src/langchain/providers/ollama/`
   6. `src/langchain/providers/anthropic/`
-- **Stratégie de test HTTP** : serveur HTTP stub local (stdlib `HTTP::Server`) pour ne pas dépendre d'un shard tiers en runtime ; le shard `webmock` reste autorisé en **dev-dependency** si le stub devient trop lourd à maintenir.
-- **Critères d'Acceptation** :
-  - `model.invoke(messages)` retourne un `AIMessage` conforme (contenu, `tool_calls`, `usage`).
-  - `model.stream(messages) { |chunk| ... }` affiche les tokens en temps réel **et émet les `tool_call_chunks`** ; l'`AIMessage` final porte les tool-calls reconstitués (fusion par index, cf. §2.5).
-  - Gestion gracieuse des codes 401 (Auth), 429 (Rate Limit) et 500+ : erreurs typées, **retry avec backoff exponentiel + jitter** respectant `Retry-After` (vérifié par stub qui échoue N fois puis réussit).
-  - Réutilisation keep-alive vérifiée : N invocations successives consomment strictement moins de N connexions (compteur de connexions du stub).
-  - `batch` sur 20 prompts avec `max_concurrency: 5` : ordre préservé, au plus 5 appels simultanés observés, une erreur propagée proprement à l'appelant.
+- **HTTP test strategy**: local HTTP stub server (stdlib `HTTP::Server`) so as not to depend on a third-party shard at runtime; the `webmock` shard remains allowed as a **dev-dependency** if the stub becomes too heavy to maintain.
+- **Acceptance Criteria**:
+  - `model.invoke(messages)` returns a conforming `AIMessage` (content, `tool_calls`, `usage`).
+  - `model.stream(messages) { |chunk| ... }` displays tokens in real time **and emits `tool_call_chunks`**; the final `AIMessage` carries the reconstructed tool-calls (merged by index, cf. §2.5).
+  - Graceful handling of 401 (Auth), 429 (Rate Limit) and 500+ codes: typed errors, **retry with exponential backoff + jitter** honouring `Retry-After` (verified by a stub that fails N times then succeeds).
+  - Keep-alive reuse verified: N successive invocations consume strictly fewer than N connections (stub connection counter).
+  - `batch` over 20 prompts with `max_concurrency: 5`: order preserved, at most 5 simultaneous calls observed, an error cleanly propagated to the caller.
 
-### Sprint 2 : Outils & Structured Output (Phase 2)
-- **Objectif** : Permettre aux LLMs d'invoquer des fonctions et d'extraire des types Crystal.
-- **Livrables** :
+### Sprint 2: Tools & Structured Output (Phase 2)
+- **Goal**: Allow LLMs to invoke functions and extract Crystal types.
+- **Deliverables**:
   1. `src/langchain/core/tools/base_tool.cr`
   2. `src/langchain/core/tools/tool_registry.cr`
   3. `src/langchain/core/tools/dsl.cr`
   4. `src/langchain/core/output_parsers/serializable_parser.cr`
-- **Critères d'Acceptation** :
-  - Les définitions d'outils génèrent un schéma conforme à la spécification OpenAPI/OpenAI Tools.
-  - Désérialisation automatique des arguments d'outils vers des structs `JSON::Serializable`.
+- **Acceptance Criteria**:
+  - Tool definitions generate a schema conforming to the OpenAPI/OpenAI Tools specification.
+  - Automatic deserialization of tool arguments into `JSON::Serializable` structs.
 
-### Sprint 3 : RAG & Découpage de Texte (Phase 3)
-- **Objectif** : Fournir une brique complète de recherche sémantique documentaire in-memory.
-- **Livrables** :
+### Sprint 3: RAG & Text Splitting (Phase 3)
+- **Goal**: Provide a complete in-memory document semantic-search building block.
+- **Deliverables**:
   1. `src/langchain/core/documents/document.cr`
   2. `src/langchain/rag/text_splitters/character_splitter.cr`
   3. `src/langchain/rag/text_splitters/recursive_splitter.cr`
@@ -1615,14 +1613,14 @@ gantt
   6. `src/langchain/rag/vector_stores/in_memory_vector_store.cr`
   7. `src/langchain/rag/vector_stores/math_utils.cr`
   8. `src/langchain/rag/retrievers/vector_retriever.cr`
-- **Critères d'Acceptation** :
-  - Découpage avec respect de `chunk_size` et `chunk_overlap`.
-  - Calcul de similarité cosinus exact et rapide (recherche top-K).
-  - `VectorRetriever` composable en LCEL : `retriever | LambdaRunnable(...)` compile et retourne les documents pertinents.
+- **Acceptance Criteria**:
+  - Splitting respecting `chunk_size` and `chunk_overlap`.
+  - Exact and fast cosine-similarity computation (top-K search).
+  - `VectorRetriever` composable in LCEL: `retriever | LambdaRunnable(...)` compiles and returns the relevant documents.
 
-### Sprint 4 : Agents Autonomes, Mémoire & MCP (Phase 4)
-- **Objectif** : Assembler la boucle d'agent ReAct, la mémoire de conversation et l'interopérabilité Model Context Protocol.
-- **Livrables** :
+### Sprint 4: Autonomous Agents, Memory & MCP (Phase 4)
+- **Goal**: Assemble the ReAct agent loop, conversation memory and Model Context Protocol interoperability.
+- **Deliverables**:
   1. `src/langchain/agents/state.cr`
   2. `src/langchain/agents/middleware.cr`
   3. `src/langchain/agents/tool_calling_agent.cr`
@@ -1633,32 +1631,32 @@ gantt
   8. `src/langchain/mcp/types.cr`
   9. `src/langchain/mcp/client.cr`
   10. `src/langchain/mcp/tool_adapter.cr`
-- **Critères d'Acceptation** :
-  - L'agent résout un problème multi-étapes impliquant 2 outils successifs sans intervention humaine.
-  - Arrêt forcé si `max_iterations` est dépassé.
-  - `WindowBufferMemory` : ne conserve que les k derniers messages ; round-trip JSON complet via la fabrique polymorphe.
-  - Un agent avec mémoire restitue le contexte d'un tour précédent (conversation en 2 appels `run`).
+- **Acceptance Criteria**:
+  - The agent solves a multi-step problem involving 2 successive tools without human intervention.
+  - Forced stop if `max_iterations` is exceeded.
+  - `WindowBufferMemory`: keeps only the last k messages; full JSON round-trip via the polymorphic factory.
+  - An agent with memory restores the context of a previous turn (conversation over 2 `run` calls).
 
-### Sprint 5 : Polissage, Documentation & Exemples (Phase 5)
-- **Objectif** : Publier une version 0.1.0 prête pour la communauté.
-- **Livrables** :
-  1. 8 exemples exécutables dans `examples/`
-  2. Documentation d'API complète générée par `crystal doc`
-  3. Benchmarks chiffrés (le critère de performance différé du Sprint 0) : débit de `batch` (messages/s à concurrence fixée), latence premier-token du streaming, overhead LCEL vs appels directs — publiés dans `benchmarks/README.md`
-  4. Vérification de la disponibilité du nom `langchain` sur le registre des shards (les points étant interdits, `langchain.cr` n'est pas un nom valide ; prévoir un alias de publication si collision)
-- **Note** : la CI (`crystal spec` + `crystal tool format`) est en place dès le Sprint 0.
+### Sprint 5: Polish, Documentation & Examples (Phase 5)
+- **Goal**: Publish a 0.1.0 release ready for the community.
+- **Deliverables**:
+  1. 8 runnable examples in `examples/`
+  2. Complete API documentation generated by `crystal doc`
+  3. Measured benchmarks (the performance criterion deferred from Sprint 0): `batch` throughput (messages/s at fixed concurrency), streaming first-token latency, LCEL overhead vs direct calls — published in `benchmarks/README.md`
+  4. Check availability of the `langchain` name on the shard registry (dots being forbidden, `langchain.cr` is not a valid name; plan a publishing alias in case of collision)
+- **Note**: CI (`crystal spec` + `crystal tool format`) is in place from Sprint 0.
 
 ---
 
-## 4. Gestion de la Concurrence, de la Mémoire & des Erreurs
+## 4. Concurrency, Memory & Error Handling
 
-### 4.1 Modèle de Concurrence Crystal (CSP)
-- Tout appel réseau s'exécute dans une **Fiber**. Le thread principal n'est jamais bloqué.
-- Le batching (`batch`, cf. §2.2) borne la concurrence via un canal de jetons (`max_concurrency`, défaut 5) et collecte les résultats dans un `Channel` avec préservation stricte de l'ordre d'origine des entrées. **Propagation d'erreurs** : une `invoke` défaillante n'interrompt ni les autres fibers ni l'appelant ; l'exception traverse le canal et est levée à l'issue du batch (première par index).
-- Le streaming peut être consommé soit par block à clôture, soit via un `Channel(AIMessageChunk)` permettant un découplage producteur/consommateur.
-- `RunnableConfig.timeout` est appliqué par les providers via un `select` avec `timeout` autour de l'appel réseau ; `tags` et `metadata` sont consommés par les middlewares d'agent (§2.9) à des fins de traçage. Ces trois champs étaient déclarés mais morts dans la v1.0 du plan — ils sont désormais raccordés.
+### 4.1 Crystal Concurrency Model (CSP)
+- Every network call runs in a **Fiber**. The main thread is never blocked.
+- Batching (`batch`, cf. §2.2) bounds concurrency via a token channel (`max_concurrency`, default 5) and collects results in a `Channel` with strict preservation of the inputs' original order. **Error propagation**: a failing `invoke` interrupts neither the other fibers nor the caller; the exception travels through the channel and is raised at the end of the batch (first by index).
+- Streaming can be consumed either via a closure block, or via a `Channel(AIMessageChunk)` allowing producer/consumer decoupling.
+- `RunnableConfig.timeout` is applied by providers via a `select` with `timeout` around the network call; `tags` and `metadata` are consumed by agent middlewares (§2.9) for tracing purposes. These three fields were declared but dead in v1.0 of the plan — they are now wired up.
 
-### 4.2 Hiérarchie des Erreurs (`src/langchain/errors.cr`)
+### 4.2 Error Hierarchy (`src/langchain/errors.cr`)
 ```crystal
 module LangChain::Errors
   class Error < Exception; end
@@ -1677,44 +1675,44 @@ module LangChain::Errors
 end
 ```
 
-### 4.3 Décisions issues de la revue de code (novembre 2026)
+### 4.3 Decisions from the code review (November 2026)
 
-| Sujet | Décision |
+| Topic | Decision |
 |---|---|
-| Erreurs de streaming | `ChunkChannel` (sous-classe de `Channel(AIMessageChunk)`) : l'erreur du producteur est relancée chez le consommateur en fin de flux ; un événement SSE `error` (Anthropic `{"type":"error"}`, OpenAI `{"error":…}`) lève l'erreur typée (`StreamErrors`, statut équivalent : 429 → `RateLimitError`, `overloaded_error` → 529). |
-| Contrat de streaming | `BaseChatModel#stream(messages, config = nil, &)` : `config.timeout` appliqué au flux ; `AIMessage` final avec `usage` (OpenAI `stream_options.include_usage`, Anthropic `message_start`/`message_delta`). |
-| Agents | `handle_tool_errors` (défaut) : erreurs corrigibles → `ToolMessage(status: Error)` ; `tool_choice` contraignant limité au 1er tour ; `RunnableConfig` propagée (modèle, `AgentState#config` pour les middlewares, `AgentExecutor#invoke`). |
-| OpenAI | `temperature` / `max_tokens` envoyés seulement si définis ; `OpenAIChatModel` → `max_completion_tokens`. |
-| Retries | `max_retries` = nombre de NOUVELLES tentatives (3 → 4 requêtes) ; attente plafonnée (`max_retry_delay`, 30 s). |
-| Schémas | Clé `@[JSON::Field(key:)]`, champs `ignore`/`ignore_deserialize` omis, `items` récursif, enums → `string` + `enum`. |
-| Sanitizer JSON | La structure ouverte en premier (`{` ou `[`) l'emporte (tableaux d'objets). |
-| Prompts | `{{`/`}}` littéraux ; `MessagesPlaceholder` + `with_messages`/`with_history`. |
-| Splitters | `keep_separator` (défaut `true` pour récursif/Markdown) ; ids de chunks `"<id>:<rang>"`. |
-| MCP | Fiber de lecture unique (resynchronisation après timeout), requêtes serveur répondues (`ping`), pagination `nextCursor`, `close` sans verrou + `wait`. |
-| Mémoire | `FileChatHistory#from_json`/`add_messages` en une écriture atomique ; `messages` copie lue sous verrou. |
-| LCEL | Traçage sans coût hors callbacks (`inspect` paresseux) ; `batch` rejette `max_concurrency < 1`. |
-| LCEL — streaming | Puits `Proc` (`stream_into` / `consume_into`) au lieu de blocs à `yield` : chaînes homogènes streamables ; `break` interdit dans `stream` LCEL. Le message agrégé d'une chaîne consommatrice garde `tool_calls` et `usage`. |
-| LCEL — `Chain` | Maillons capturés en `Proc` typés à la construction (bug de dispatch virtuel de Crystal 1.18 sur ivars typées par module). |
-| LCEL — repli | Un maillon aval sans sémantique delta reçoit la valeur COMPLÈTE de l'amont (deltas `String` concaténés), une fois ; un consommateur interrompu (exception) ferme le canal — producteur et connexion HTTP libérés. |
-| Transport | Le chemin de `base_url` (`/v1`, `/api/v1`) préfixe chaque requête ; retries étendus à 408 et 529. |
-| Robustesse | Erreur SSE en simple chaîne levée ; `AIMessage` vide omis côté Anthropic ; `tool_call` streamé sans `index`/`id` toléré, sans nom → `MalformedResponseError` ; arguments vides → `"{}"` ; `batch` à sortie nilable ; `repair_attempts` < 0 rejeté ; strictifier récursif sur `$defs`/`definitions`/`anyOf`/`oneOf`/`allOf`. |
+| Streaming errors | `ChunkChannel` (subclass of `Channel(AIMessageChunk)`): the producer's error is re-raised at the consumer at end of stream; an SSE `error` event (Anthropic `{"type":"error"}`, OpenAI `{"error":…}`) raises the typed error (`StreamErrors`, equivalent status: 429 → `RateLimitError`, `overloaded_error` → 529). |
+| Streaming contract | `BaseChatModel#stream(messages, config = nil, &)`: `config.timeout` applied to the stream; final `AIMessage` with `usage` (OpenAI `stream_options.include_usage`, Anthropic `message_start`/`message_delta`). |
+| Agents | `handle_tool_errors` (default): correctable errors → `ToolMessage(status: Error)`; constraining `tool_choice` limited to the 1st turn; `RunnableConfig` propagated (model, `AgentState#config` for middlewares, `AgentExecutor#invoke`). |
+| OpenAI | `temperature` / `max_tokens` sent only if set; `OpenAIChatModel` → `max_completion_tokens`. |
+| Retries | `max_retries` = number of RETRY attempts (3 → 4 requests); capped wait (`max_retry_delay`, 30 s). |
+| Schemas | `@[JSON::Field(key:)]` key, `ignore`/`ignore_deserialize` fields omitted, recursive `items`, enums → `string` + `enum`. |
+| JSON sanitizer | The first opened structure (`{` or `[`) wins (arrays of objects). |
+| Prompts | Literal `{{`/`}}`; `MessagesPlaceholder` + `with_messages`/`with_history`. |
+| Splitters | `keep_separator` (default `true` for recursive/Markdown); chunk ids `"<id>:<rank>"`. |
+| MCP | Single reader fiber (resync after timeout), server requests answered (`ping`), `nextCursor` pagination, lock-free `close` + `wait`. |
+| Memory | `FileChatHistory#from_json`/`add_messages` in one atomic write; `messages` copy read under lock. |
+| LCEL | Zero-cost tracing outside callbacks (lazy `inspect`); `batch` rejects `max_concurrency < 1`. |
+| LCEL — streaming | `Proc` sinks (`stream_into` / `consume_into`) instead of `yield` blocks: homogeneous chains are streamable; `break` forbidden in LCEL `stream`. The aggregated message of a consuming chain keeps `tool_calls` and `usage`. |
+| LCEL — `Chain` | Links captured as typed `Proc`s at construction (Crystal 1.18 virtual-dispatch bug on module-typed ivars). |
+| LCEL — fallback | A downstream link without delta semantics receives the COMPLETE upstream value (concatenated `String` deltas), once; an interrupted consumer (exception) closes the channel — producer and HTTP connection freed. |
+| Transport | The `base_url` path (`/v1`, `/api/v1`) prefixes every request; retries extended to 408 and 529. |
+| Robustness | Plain-string SSE error raised; empty `AIMessage` omitted on the Anthropic side; streamed `tool_call` without `index`/`id` tolerated, without name → `MalformedResponseError`; empty arguments → `"{}"`; `batch` with nullable output; `repair_attempts` < 0 rejected; recursive strictifier over `$defs`/`definitions`/`anyOf`/`oneOf`/`allOf`. |
 
 ---
 
-## 5. Matrice de Recette & Suites de Tests
+## 5. Acceptance Matrix & Test Suites
 
-| Module | Fichier Spec | Scénarios Clés à Valider |
+| Module | Spec File | Key Scenarios to Validate |
 |---|---|---|
-| **Messages** | `spec/core/messages_spec.cr` | Rôles, sérialisation JSON (nilables omis), instanciation `AIMessageChunk`, fusion de chunks (`+`), égalité structurelle, **round-trip polymorphe** (`Message.parse`, `Array(Message).from_json`). |
-| **Prompts** | `spec/core/prompts_spec.cr` | Extraction de `{vars}`, levée d'exception sur variable manquante, rendu multi-rôles, **absence de ré-injection** (valeur contenant `{autre_var}`), rôle `Tool` rejeté explicitement, échappements `{{ }}`, `MessagesPlaceholder` (fourni, lié par `with_history`, optionnel, copie non liée). |
-| **LCEL** | `spec/core/runnables_spec.cr` | Composition `a \| b \| c` (contrat `PromptValue`), propagation des configs, `batch` **borné** (`max_concurrency` respecté, `< 1` rejeté), ordre préservé, **exception propagée à l'appelant sans blocage**, erreurs de flux relancées chez le consommateur (`ChunkChannel`), traçage paresseux (`callbacks_spec`). |
-| **SSE Reader** | `spec/providers/sse_reader_spec.cr` | Découpage des lignes, gestion de `data: [DONE]`, tolérance aux lignes vides. |
-| **Fournisseurs** | `spec/providers/*_spec.cr` | Stub HTTP local, parsing de réponse réussie (contenu + `tool_calls` + `usage`), erreurs typées 401/429, **retry avec `Retry-After`** (plafonné), **streaming des tool-calls fusionnés**, usage et timeout en streaming, événements SSE `error`, `temperature`/`max_completion_tokens`, `is_error` Anthropic, embeddings défensifs, réutilisation keep-alive du pool. |
-| **Tools** | `spec/core/tools_spec.cr` | Validité du schéma JSON généré (clé `JSON::Field(key:)`, `ignore`, `items`, enums, mode strict), mapping des paramètres JSON, exécution, erreurs internes à l'outil non imputées aux arguments. |
-| **Splitters** | `spec/rag/text_splitters_spec.cr` | Découpage récursif avec préservation de l'overlap, non-dépassement de `chunk_size`, `keep_separator` (titres Markdown), ids de chunks uniques. |
-| **Vector Store** | `spec/rag/in_memory_vector_store_spec.cr` | Vecteurs orthogonaux (score 0.0), identiques (score 1.0), tri par score descendant. |
-| **Retriever** | `spec/rag/vector_retriever_spec.cr` | Composition LCEL `retriever \| lambda`, retour des `k` documents les plus pertinents. |
-| **Agent** | `spec/agents/tool_calling_agent_spec.cr` | Boucle multi-tours, capture des `tool_calls`, injection des `ToolMessage`, arrêt sur réponse finale, `max_iterations`, `handle_tool_errors` (erreurs renvoyées au modèle, pannes d'infra propagées), `tool_choice` limité au 1er tour, propagation de `RunnableConfig`. |
-| **Memory** | `spec/memory/chat_history_spec.cr` | Ajout de messages, fenêtrage glissant (`k`), `clear`, round-trip JSON via fabrique polymorphe, continuité de conversation sur 2 tours. |
-| **Persistance** | `spec/memory/file_chat_history_spec.cr` | Écriture atomique, rechargement, fenêtre, `PersistenceError`, `add_messages`/`from_json` en une écriture (rollback sur échec), `messages` copie. |
-| **MCP** | `spec/mcp/client_spec.cr` | Handshake, appariement par `id`, timeout puis resynchronisation, requêtes serveur (`ping`, `-32601`), pagination `nextCursor`, `isError`, `close` débloquant. |
+| **Messages** | `spec/core/messages_spec.cr` | Roles, JSON serialization (nullables omitted), `AIMessageChunk` instantiation, chunk merging (`+`), structural equality, **polymorphic round-trip** (`Message.parse`, `Array(Message).from_json`). |
+| **Prompts** | `spec/core/prompts_spec.cr` | `{vars}` extraction, exception raised on missing variable, multi-role rendering, **no re-injection** (value containing `{other_var}`), `Tool` role explicitly rejected, `{{ }}` escapes, `MessagesPlaceholder` (provided, bound via `with_history`, optional, unbound copy). |
+| **LCEL** | `spec/core/runnables_spec.cr` | `a \| b \| c` composition (`PromptValue` contract), config propagation, **bounded** `batch` (`max_concurrency` respected, `< 1` rejected), order preserved, **exception propagated to the caller without blocking**, stream errors re-raised at the consumer (`ChunkChannel`), lazy tracing (`callbacks_spec`). |
+| **SSE Reader** | `spec/providers/sse_reader_spec.cr` | Line splitting, `data: [DONE]` handling, tolerance for empty lines. |
+| **Providers** | `spec/providers/*_spec.cr` | Local HTTP stub, successful response parsing (content + `tool_calls` + `usage`), typed 401/429 errors, **retry with `Retry-After`** (capped), **streaming of merged tool-calls**, usage and timeout in streaming, SSE `error` events, `temperature`/`max_completion_tokens`, Anthropic `is_error`, defensive embeddings, pool keep-alive reuse. |
+| **Tools** | `spec/core/tools_spec.cr` | Validity of the generated JSON schema (`JSON::Field(key:)` key, `ignore`, `items`, enums, strict mode), JSON parameter mapping, execution, internal tool errors not blamed on the arguments. |
+| **Splitters** | `spec/rag/text_splitters_spec.cr` | Recursive splitting preserving overlap, no exceeding of `chunk_size`, `keep_separator` (Markdown headings), unique chunk ids. |
+| **Vector Store** | `spec/rag/in_memory_vector_store_spec.cr` | Orthogonal vectors (score 0.0), identical vectors (score 1.0), sorting by descending score. |
+| **Retriever** | `spec/rag/vector_retriever_spec.cr` | LCEL `retriever \| lambda` composition, return of the `k` most relevant documents. |
+| **Agent** | `spec/agents/tool_calling_agent_spec.cr` | Multi-turn loop, `tool_calls` capture, `ToolMessage` injection, stop on final answer, `max_iterations`, `handle_tool_errors` (errors returned to the model, infrastructure failures propagated), `tool_choice` limited to the 1st turn, `RunnableConfig` propagation. |
+| **Memory** | `spec/memory/chat_history_spec.cr` | Message addition, sliding window (`k`), `clear`, JSON round-trip via the polymorphic factory, conversation continuity over 2 turns. |
+| **Persistence** | `spec/memory/file_chat_history_spec.cr` | Atomic write, reloading, window, `PersistenceError`, `add_messages`/`from_json` in one write (rollback on failure), `messages` copy. |
+| **MCP** | `spec/mcp/client_spec.cr` | Handshake, matching by `id`, timeout then resync, server requests (`ping`, `-32601`), `nextCursor` pagination, `isError`, unblocking `close`. |

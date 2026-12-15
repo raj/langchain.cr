@@ -1,8 +1,8 @@
-# Hiérarchie d'erreurs de `langchain.cr` (cf. implementation.md §4.2).
+# Error hierarchy of `langchain.cr` (cf. implementation.md §4.2).
 module LangChain::Errors
   class Error < Exception; end
 
-  # Erreur renvoyée par un fournisseur LLM (statut HTTP non 2xx).
+  # Error returned by an LLM provider (non-2xx HTTP status).
   class APIError < Error
     getter status_code : Int32
 
@@ -11,50 +11,50 @@ module LangChain::Errors
     end
   end
 
-  # 401/403 — clé d'API invalide ou absente.
+  # 401/403 — invalid or missing API key.
   class AuthenticationError < APIError; end
 
-  # 429 — quota dépassé ou limite de débit atteinte.
+  # 429 — quota exceeded or rate limit reached.
   class RateLimitError < APIError; end
 
-  # Outil demandé introuvable dans le `ToolRegistry`.
+  # Requested tool not found in the `ToolRegistry`.
   class ToolNotFoundError < Error; end
 
-  # L'exécution d'un outil a échoué.
+  # Tool execution failed.
   class ToolExecutionError < Error; end
 
-  # La sortie du modèle n'a pas pu être parsée.
+  # The model output could not be parsed.
   class OutputParserError < Error; end
 
-  # L'agent a dépassé son nombre maximal d'itérations.
+  # The agent exceeded its maximum number of iterations.
   class AgentMaxIterationsError < Error; end
 
-  # Échec de persistance — fichier d'historique illisible (corrompu) ou
-  # non inscriptible (cf. Memory::FileChatHistory).
+  # Persistence failure — unreadable history file (corrupted) or
+  # unwritable (cf. Memory::FileChatHistory).
   class PersistenceError < Error; end
 
-  # Réponse du fournisseur illisible : statut 2xx mais corps inattendu
-  # (p.ex. un proxy qui intercepte la requête et renvoie du HTML).
+  # Unreadable provider response: 2xx status but unexpected body
+  # (e.g. a proxy intercepting the request and returning HTML).
   class MalformedResponseError < Error
     getter body : String
 
     def initialize(reason : String, @body : String)
-      super("#{reason} — corps : #{snippet(@body)}")
+      super("#{reason} — body: #{snippet(@body)}")
     end
 
-    # Tronquature sûre UTF-8 (une découpe au octet pourrait casser un caractère).
+    # UTF-8-safe truncation (cutting at a byte could break a character).
     private def snippet(body : String) : String
       body = body.each_char.first(200).join
       body.size == 200 ? "#{body}…" : body
     end
   end
 
-  # Délai max de lecture/écriture socket dépassé (`RunnableConfig#timeout`).
+  # Maximum socket read/write timeout exceeded (`RunnableConfig#timeout`).
   class TimeoutError < Error; end
 
-  # Échec protocolaire MCP (handshake, transport JSON-RPC malformé, ...).
+  # MCP protocol failure (handshake, malformed JSON-RPC transport, ...).
   class MCPError < Error; end
 
-  # Le serveur MCP n'a pas répondu dans le délai imparti.
+  # The MCP server did not respond within the required time.
   class MCPTimeoutError < MCPError; end
 end

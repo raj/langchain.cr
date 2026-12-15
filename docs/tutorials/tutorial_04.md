@@ -1,7 +1,7 @@
 # Tutorial 4 — Type-safe structured extraction
 
 > **Goal**: get a **real Crystal object** out of a model, not a hand-parsed string.
-> **Reference file**: [`examples/04_structured_output.cr`](examples/04_structured_output.cr)
+> **Reference file**: [`examples/04_structured_output.cr`](../../examples/04_structured_output.cr)
 > **Prerequisites**: Tutorial 3. An `OPENAI_API_KEY` for the network call — schema generation works offline.
 
 ```bash
@@ -68,7 +68,7 @@ CharacterProfile.json_schema.to_pretty_json
 ```crystal
 structured = LangChain::Core::StructuredOutputRunnable(CharacterProfile).new(model)
 prompt = LangChain::Core::PromptTemplate.from_template(
-  "Extract the information from this profile: {description}"
+  "Extract the information from the profile: {description}"
 )
 chain = prompt | structured
 
@@ -156,4 +156,4 @@ chain  = prompt | model | parser
 - Classification with normalized fields (`category`, `confidence`);
 - Preparing structured data to inject into tools (tutorial 5).
 
-**Previous**: [Tutorial 3](tutorial_03_en.md) · **Next**: [Tutorial 5 — Agents & tools](tutorial_05_en.md)
+**Previous**: [Tutorial 3](tutorial_03.md) · **Next**: [Tutorial 5 — Agents & tools](tutorial_05.md)

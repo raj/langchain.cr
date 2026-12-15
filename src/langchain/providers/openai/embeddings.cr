@@ -1,10 +1,10 @@
 module LangChain::Providers
-  # Modèle d'embeddings officiel OpenAI (endpoint par défaut `https://api.openai.com/v1`).
-  # Modèle recommandé par défaut : `text-embedding-3-small`.
+  # Official OpenAI embeddings model (default endpoint `https://api.openai.com/v1`).
+  # Recommended default model: `text-embedding-3-small`.
   #
   # ```
   # embeddings = OpenAIEmbeddings.new("text-embedding-3-small")
-  # vectors = embeddings.embed_documents(["Bonjour", "Monde"])
+  # vectors = embeddings.embed_documents(["Hello", "World"])
   # ```
   class OpenAIEmbeddings < OpenAICompatibleEmbeddings
     def initialize(

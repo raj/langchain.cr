@@ -1,12 +1,12 @@
-# Modèle de chat scripté pour tester les agents ReAct et les boucles de raisonnement.
+# Scripted chat model for testing ReAct agents and reasoning loops.
 class ScriptedChatModel < LangChain::Core::BaseChatModel
   property responses : Array(LangChain::Core::AIMessage)
   property calls = [] of Array(LangChain::Core::Message)
   property bound_tools_list = [] of LangChain::Core::Tool
   property bound_tool_choice : LangChain::Core::ToolChoice? = nil
-  # tool_choice lié au moment de CHAQUE appel (partagé entre copies, comme `calls`).
+  # tool_choice bound at EACH call (shared between copies, like `calls`).
   property call_tool_choices = [] of LangChain::Core::ToolChoice?
-  # config reçue à chaque appel (partagée entre copies).
+  # config received on each call (shared between copies).
   property call_configs = [] of LangChain::Core::RunnableConfig?
 
   def initialize(@responses : Array(LangChain::Core::AIMessage) = [] of LangChain::Core::AIMessage)
@@ -20,13 +20,13 @@ class ScriptedChatModel < LangChain::Core::BaseChatModel
   end
 
   def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil, &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
-    raise NotImplementedError.new("stream non supporté")
+    raise NotImplementedError.new("stream not supported")
   end
 
   def bind_tools(tools : Array(LangChain::Core::Tool),
                  tool_choice : LangChain::Core::ToolChoice? = nil) : LangChain::Core::BaseChatModel
-    # Trace aussi côté original : la copie retournée à l'agent n'est pas
-    # directement observable depuis la spec.
+    # Also record on the original: the copy returned to the agent is not
+    # directly observable from the spec.
     @bound_tools_list = tools
     @bound_tool_choice = tool_choice
     copy = ScriptedChatModel.new(@responses)

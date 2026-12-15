@@ -1,21 +1,21 @@
 module LangChain::Core
-  # Événement du cycle de vie LCEL, émis par les chaînes composées le long
-  # de l'exécution (traçage, métriques, logging). NB : les événements
-  # n'ont pas d'identifiant de corrélation — sous `batch` concurrent,
-  # l'imbrication n'est pas réordonnançable (v1).
+  # LCEL lifecycle event, emitted by composed chains throughout
+  # execution (tracing, metrics, logging). NB: events
+  # have no correlation identifier — under concurrent `batch`,
+  # nesting cannot be reordered (v1).
   struct RunnableEvent
     enum Kind
-      Start # début d'exécution d'un runnable (input_repr disponible)
-      End   # fin réussie (output_repr disponible)
-      Error # échec — l'exception est propagée après émission
+      Start # start of runnable execution (input_repr available)
+      End   # successful end (output_repr available)
+      Error # failure — the exception is propagated after emission
     end
 
     getter kind : Kind
-    getter runnable : String # nom de classe du runnable exécuté
+    getter runnable : String # class name of the executed runnable
     getter tags : Array(String)
     getter metadata : Hash(String, String)
-    getter input_repr : String?  # représentation de l'entrée (Start)
-    getter output_repr : String? # représentation de la sortie (End)
+    getter input_repr : String?  # representation of the input (Start)
+    getter output_repr : String? # representation of the output (End)
     getter error : Exception?    # (Error)
     getter timestamp : Time
 
@@ -40,8 +40,8 @@ module LangChain::Core
     end
   end
 
-  # Gestionnaire de callbacks — `on_event` vide par défaut : n'implémentez
-  # que ce qui vous intéresse.
+  # Callback handler — empty `on_event` by default: implement only
+  # what you are interested in.
   #
   # ```
   # class Timer < LangChain::Core::CallbackHandler
@@ -55,7 +55,7 @@ module LangChain::Core
     end
   end
 
-  # Traçeur prêt à l'emploi : une ligne par événement sur STDOUT.
+  # Ready-to-use tracer: one line per event on STDOUT.
   class Tracer < CallbackHandler
     def on_event(event : RunnableEvent) : Nil
       payload = case event.kind

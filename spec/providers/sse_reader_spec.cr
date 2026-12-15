@@ -3,17 +3,17 @@ require "./support/stub_server"
 
 module LangChain::Providers
   describe SSEReader do
-    it "émet chaque payload data:" do
-      io = IO::Memory.new("data: un\n\ndata: deux\n\n")
+    it "emits each data: payload" do
+      io = IO::Memory.new("data: one\n\ndata: two\n\n")
       events = [] of String
       SSEReader.each_event(io) { |e| events << e }
-      events.should eq(["un", "deux"])
+      events.should eq(["one", "two"])
     end
 
-    it "ignore le marqueur [DONE], les lignes vides et les autres champs" do
+    it "ignores the [DONE] marker, blank lines and other fields" do
       io = IO::Memory.new(<<-SSE)
         event: message_start
-        : un commentaire
+        : a comment
 
         data: {"ok":true}
         id: 42
@@ -24,21 +24,21 @@ module LangChain::Providers
       events.should eq([%({"ok":true})])
     end
 
-    it "tolère les fins de ligne CRLF (strip)" do
-      io = IO::Memory.new("data: bonjour\r\n\r\n")
+    it "tolerates CRLF line endings (strip)" do
+      io = IO::Memory.new("data: hello\r\n\r\n")
       events = [] of String
       SSEReader.each_event(io) { |e| events << e }
-      events.should eq(["bonjour"])
+      events.should eq(["hello"])
     end
 
-    it "accepte data: sans espace après les deux-points (spec SSE)" do
-      io = IO::Memory.new(%(data:{"compact":true}\n\ndata: suite\n\n))
+    it "accepts data: without a space after the colon (SSE spec)" do
+      io = IO::Memory.new(%(data:{"compact":true}\n\ndata: next\n\n))
       events = [] of String
       SSEReader.each_event(io) { |e| events << e }
-      events.should eq([%({"compact":true}), "suite"])
+      events.should eq([%({"compact":true}), "next"])
     end
 
-    it "lit un vrai flux HTTP de bout en bout" do
+    it "reads a real HTTP stream end to end" do
       server = StubLLMServer.new do |context|
         context.response.headers["Content-Type"] = "text/event-stream"
         context.response << "data: alpha\n\n"

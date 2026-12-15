@@ -1,25 +1,25 @@
 module LangChain::Core
-  # Contrat d'un outil invocable par un modèle (tool calling).
-  # Les arguments transitent en JSON brut : les désérialiser vers un struct
-  # `JSON::Serializable` dans `call` (cf. implementation.md §2.6).
+  # Contract of a tool invocable by a model (tool calling).
+  # Arguments travel as raw JSON: deserialize them into a struct
+  # `JSON::Serializable` in `call` (cf. implementation.md §2.6).
   abstract class Tool
     abstract def name : String
     abstract def description : String
     abstract def parameters_schema : JSON::Any
     abstract def call(args_json : String) : String
 
-    # Outil strict : le fournisseur CONTRAINT les arguments au schéma
+    # Strict tool: the provider CONSTRAINS the arguments to the schema
     # (constrained decoding — Anthropic `tools[].strict`, OpenAI
-    # `function.strict`). `TypedTool` génère alors le schéma en mode
-    # strict ; pour un schéma brut (`LambdaTool`), sa conformité au
-    # sous-ensemble supporté relève de l'auteur.
+    # `function.strict`). `TypedTool` then generates the schema in
+    # strict mode; for a raw schema (`LambdaTool`), its compliance with the
+    # supported subset is up to the author.
     def strict? : Bool
       false
     end
 
-    # Schéma au format OpenAI « Tools ». En mode strict, `parameters` doit
-    # suivre les règles Structured Outputs (tout requis + unions null) —
-    # c'est ce que produit `TypedTool#parameters_schema`.
+    # Schema in OpenAI "Tools" format. In strict mode, `parameters` must
+    # follow the Structured Outputs rules (all required + null unions) —
+    # this is what `TypedTool#parameters_schema` produces.
     def to_openai_schema : Hash(String, JSON::Any)
       function = {
         "name"        => JSON::Any.new(name),

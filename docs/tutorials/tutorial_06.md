@@ -1,7 +1,7 @@
 # Tutorial 6 — Fully local models with Ollama
 
 > **Goal**: run chat and embeddings on your own machine, with no API key.
-> **Reference file**: [`examples/06_local_ollama.cr`](examples/06_local_ollama.cr)
+> **Reference file**: [`examples/06_local_ollama.cr`](../../examples/06_local_ollama.cr)
 > **Prerequisites**: [Ollama](https://ollama.com) installed and running.
 
 ```bash
@@ -30,11 +30,11 @@ Ollama server's **OpenAI-compatible** endpoint. Concretely:
 
 ```crystal
 prompt = LangChain::Core::PromptTemplate.from_template(
-  "Give 3 good reasons to learn {topic}:"
+  "Give 3 good reasons to learn {subject}:"
 )
 chain = prompt | model | LangChain::Core::StringOutputParser.new
 
-puts chain.invoke({"topic" => "the Crystal language"})
+puts chain.invoke({"subject" => "the Crystal language"})
 ```
 
 ## 3. Local embeddings
@@ -49,7 +49,7 @@ vector = embeddings.embed_query("fiber-based concurrency")
 - `embed_documents(texts)` — to index a corpus (batched);
 - optional `dimensions:` to truncate (nomic-embed-text supports dimension
   reduction);
-- combine with the vector store from [tutorial 7](tutorial_07_en.md).
+- combine with the vector store from [tutorial 7](tutorial_07.md).
 
 If Ollama runs elsewhere: `OllamaChatModel.new("llama3.1",
 base_url: "http://192.168.1.10:11434/v1")`.
@@ -73,4 +73,4 @@ model = LangChain::Providers::OllamaChatModel.new("llama3.1")
 model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: ENV["OPENAI_API_KEY"])
 ```
 
-**Previous**: [Tutorial 5](tutorial_05_en.md) · **Next**: [Tutorial 7 — RAG](tutorial_07_en.md)
+**Previous**: [Tutorial 5](tutorial_05.md) · **Next**: [Tutorial 7 — RAG](tutorial_07.md)

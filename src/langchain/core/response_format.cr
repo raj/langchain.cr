@@ -1,10 +1,10 @@
 module LangChain::Core
-  # Contrainte de format de sortie demandée à l'API (`with_response_format`).
+  # Output format constraint requested from the API (`with_response_format`).
   #
-  # | Variante     | OpenAI (`response_format`)          | Anthropic (`output_config.format`) |
+  # | Variant      | OpenAI (`response_format`)          | Anthropic (`output_config.format`) |
   # |--------------|-------------------------------------|------------------------------------|
-  # | `Text`       | rien (défaut)                       | rien (défaut)                      |
-  # | `JsonObject` | `{"type":"json_object"}` (JSON mode)| **non supporté** → ArgumentError  |
+  # | `Text`       | nothing (default)                   | nothing (default)                  |
+  # | `JsonObject` | `{"type":"json_object"}` (JSON mode)| **not supported** → ArgumentError  |
   # | `JsonSchema` | `json_schema` (Structured Outputs)  | `{"type":"json_schema","schema"}`  |
   #
   # ```
@@ -13,28 +13,28 @@ module LangChain::Core
   # model.with_response_format(ResponseFormat.for(MyArgs)) # WithJsonSchema
   # ```
   #
-  # NB (OpenAI JSON mode) : l'API exige que le mot « JSON » apparaisse dans
-  # les messages — c'est à l'appelant de le garantir (le message système de
-  # `StructuredOutputRunnable` le contient déjà).
+  # NB (OpenAI JSON mode): the API requires the word "JSON" to appear in
+  # the messages — it is up to the caller to ensure this (the system message of
+  # `StructuredOutputRunnable` already contains it).
   #
-  # NB (schémas stricts) : les deux APIs en mode schéma exigent
-  # `additionalProperties: false` et TOUS les champs dans `required`. Pour
-  # un schéma issu de `ResponseFormat.for(T)`, le générateur produit ce
-  # format directement (mode strict) ET exprime l'optionnalité fidèlement :
-  # nilables et champs à valeur par défaut émettent `type: [T, "null"]`
-  # (`from_json` accepte `null` dans les deux cas), les champs purs restent
-  # à type concret. Pour un schéma BRUT (passé à `json_schema`),
-  # `JsonSchemaStrictifier` fait ce qu'il peut a posteriori : champs tous
-  # requis, mais l'optionnalité par union null est alors à votre charge.
+  # NB (strict schemas): both APIs in schema mode require
+  # `additionalProperties: false` and ALL fields in `required`. For
+  # a schema derived from `ResponseFormat.for(T)`, the generator produces this
+  # format directly (strict mode) AND faithfully expresses optionality:
+  # nilables and fields with a default value emit `type: [T, "null"]`
+  # (`from_json` accepts `null` in both cases), pure fields remain
+  # at a concrete type. For a RAW schema (passed to `json_schema`),
+  # `JsonSchemaStrictifier` does what it can a posteriori: all fields
+  # required, but optionality via a null union is then up to you.
   struct ResponseFormat
     enum Kind
-      Text       # pas de contrainte (défaut des APIs)
-      JsonObject # JSON valide quelconque (JSON mode OpenAI)
-      JsonSchema # schéma précis (Structured Outputs OpenAI / output_config)
+      Text       # no constraint (API default)
+      JsonObject # any valid JSON (OpenAI JSON mode)
+      JsonSchema # precise schema (OpenAI Structured Outputs / output_config)
     end
 
     getter kind : Kind
-    getter schema : JSON::Any? # requis si `Kind::JsonSchema`
+    getter schema : JSON::Any? # required if `Kind::JsonSchema`
     getter schema_name : String
     getter strict : Bool
 
@@ -42,7 +42,7 @@ module LangChain::Core
                    @schema_name : String = "response", @strict : Bool = true)
       if @kind.json_schema? && @schema.nil?
         raise ArgumentError.new(
-          "ResponseFormat::JsonSchema exige un schéma (ResponseFormat.json_schema(schema) ou .for(T))"
+          "ResponseFormat::JsonSchema requires a schema (ResponseFormat.json_schema(schema) or .for(T))"
         )
       end
     end
@@ -60,25 +60,25 @@ module LangChain::Core
       new(Kind::JsonSchema, schema, name, strict)
     end
 
-    # Factory adossée à un type incluant `WithJsonSchema` (vérifié à la
-    # compilation) : le schéma est celui que le type génère déjà pour les
-    # outils. Le nom par défaut est le type en snake_case.
+    # Factory backed by a type including `WithJsonSchema` (verified at
+    # compile time): the schema is the one the type already generates for
+    # tools. The default name is the type in snake_case.
     #
-    # En `strict` (défaut), le schéma est généré en MODE STRICT
-    # (`json_schema(strict: true)`) : tous les champs requis, nilables et
-    # champs à défaut en union `type: [T, "null"]` (optionnalité fidèle aux
-    # capacités de `from_json`), `additionalProperties: false` — la
-    # re-strictification par `JsonSchemaStrictifier` est idempotente.
+    # In `strict` mode (default), the schema is generated in STRICT MODE
+    # (`json_schema(strict: true)`): all fields required, nilables and
+    # fields with a default in a `type: [T, "null"]` union (optionality faithful to the
+    # capabilities of `from_json`), `additionalProperties: false` — the
+    # re-strictification by `JsonSchemaStrictifier` is idempotent.
     def self.for(type : T.class, *, name : String? = nil,
                  strict : Bool = true) : self forall T
       {% unless T < ::LangChain::Core::WithJsonSchema %}
-        {{ raise "#{T} doit inclure LangChain::Core::WithJsonSchema pour ResponseFormat.for(#{T}) — self.json_schema manquant" }}
+        {{ raise "#{T} must include LangChain::Core::WithJsonSchema for ResponseFormat.for(#{T}) — missing self.json_schema" }}
       {% end %}
       json_schema({{ T }}.json_schema(strict: strict),
         name: name || sanitize_schema_name({{ T.stringify.underscore }}), strict: strict)
     end
 
-    # Nom de schéma conforme aux APIs (OpenAI : `^[a-zA-Z0-9_-]{1,64}$`) :
+    # Schema name conforming to the APIs (OpenAI: `^[a-zA-Z0-9_-]{1,64}$`):
     # `my_app::weather(int32)` → `my_app_weather_int32`.
     def self.sanitize_schema_name(type_name : String) : String
       cleaned = type_name.gsub(/[^a-zA-Z0-9_-]+/, "_").strip('_')
@@ -99,19 +99,19 @@ module LangChain::Core
     end
   end
 
-  # Met un JSON Schema au format exigé par les sorties structurées
-  # (OpenAI `strict: true` et Anthropic `output_config.format`) :
+  # Puts a JSON Schema into the format required by structured outputs
+  # (OpenAI `strict: true` and Anthropic `output_config.format`):
   #
-  # - chaque nœud `{"type": "object"}` déclarant des `properties` reçoit
-  #   `additionalProperties: false` ;
-  # - `required` est complété avec TOUTES les clés de `properties`.
+  # - each `{"type": "object"}` node declaring `properties` receives
+  #   `additionalProperties: false`;
+  # - `required` is completed with ALL the keys of `properties`.
   #
-  # Le parcours est récursif : `properties`, `items`, définitions
-  # réutilisables (`$defs`, `definitions` — cibles des `$ref`) et
-  # combinateurs (`anyOf`, `oneOf`, `allOf`) ; un nœud dont le `type` est
-  # une union contenant `"object"` (`["object", "null"]`) est traité comme
-  # un objet. L'optionnalité des champs reste exprimée par les unions
-  # `type: [T, "null"]` que génère `WithJsonSchema` en mode strict.
+  # Traversal is recursive: `properties`, `items`, reusable
+  # definitions (`$defs`, `definitions` — targets of `$ref`) and
+  # combinators (`anyOf`, `oneOf`, `allOf`); a node whose `type` is
+  # a union containing `"object"` (`["object", "null"]`) is treated as
+  # an object. Field optionality remains expressed by the unions
+  # `type: [T, "null"]` that `WithJsonSchema` generates in strict mode.
   module JsonSchemaStrictifier
     def self.strictify(schema : JSON::Any) : JSON::Any
       transform(schema)
@@ -121,17 +121,17 @@ module LangChain::Core
       case raw = node.raw
       when Hash(String, JSON::Any)
         hash = raw.dup
-        # schéma d'éléments de tableau : `{"type":"array","items":{...}}`
+        # array element schema: `{"type":"array","items":{...}}`
         if items = hash["items"]?
           hash["items"] = transform(items)
         end
-        # définitions nommées (cibles de `$ref`)
+        # named definitions (targets of `$ref`)
         {"$defs", "definitions"}.each do |key|
           if defs = hash[key]?.try(&.as_h?)
             hash[key] = JSON::Any.new(defs.map { |name, sub| {name, transform(sub)} }.to_h)
           end
         end
-        # combinateurs : chaque branche est un schéma à part entière
+        # combinators: each branch is a schema in its own right
         {"anyOf", "oneOf", "allOf"}.each do |key|
           if branches = hash[key]?.try(&.as_a?)
             hash[key] = JSON::Any.new(branches.map { |branch| transform(branch) })
@@ -154,7 +154,7 @@ module LangChain::Core
       end
     end
 
-    # `"object"` ou union de types contenant `"object"`.
+    # `"object"` or union of types containing `"object"`.
     private def self.object_type?(type : JSON::Any?) : Bool
       return false unless type
       if name = type.as_s?
@@ -164,18 +164,18 @@ module LangChain::Core
       end
     end
 
-    # Forme « à omission » du strict tool use Anthropic : optionnalité par
-    # CLÉ ABSENTE (`required` partiel), sans unions de types — exactement
-    # la forme des exemples officiels (les tableaux de types n'étant pas
-    # listés dans le sous-ensemble supporté). Réciproque fidèle du mode
-    # strict du générateur :
+    # Omission form of Anthropic strict tool use: key-absence-based optionality
+    # (partial `required`), without type unions — exactly
+    # the form of the official examples (type arrays not being
+    # listed in the supported subset). Faithful reciprocal of the strict mode
+    # of the generator:
     #
-    # - `type: [T, "null"]` → `type: T`, et le champ sort de `required` ;
-    # - `additionalProperties: false` garanti sur chaque objet (récursif).
+    # - `type: [T, "null"]` → `type: T`, and the field leaves `required`;
+    # - `additionalProperties: false` guaranteed on every object (recursive).
     #
-    # Sur un schéma brut sans unions, seuls les `additionalProperties`
-    # sont ajoutés (`required` existant respecté). Les deux formes sont
-    # fidèles à `from_json` (clé absente → nil/défaut, comme `null`).
+    # On a raw schema without unions, only `additionalProperties`
+    # are added (existing `required` respected). Both forms are
+    # faithful to `from_json` (absent key → nil/default, like `null`).
     def self.omission_form(schema : JSON::Any) : JSON::Any
       omitted(schema)
     end
@@ -184,13 +184,13 @@ module LangChain::Core
       case raw = node.raw
       when Hash(String, JSON::Any)
         hash = raw.dup
-        # Réécriture de l'union du NŒUD courant D'ABORD : `["object","null"]`
-        # doit devenir "object" avant le traitement objet (additionalProperties).
+        # Rewrite of the union of the CURRENT NODE FIRST: `["object","null"]`
+        # must become "object" before object handling (additionalProperties).
         if (type = hash["type"]?) && (union = type.as_a?)
           base = union.reject { |member| member.as_s? == "null" }
           hash["type"] = base.first if base.size == 1
-          # Enum optionnel : le `null` ajouté par le mode strict disparaît
-          # avec l'union (l'optionnalité passe par l'omission de la clé).
+          # Optional enum: the `null` added by strict mode disappears
+          # with the union (optionality via key omission).
           if values = hash["enum"]?.try(&.as_a?)
             hash["enum"] = JSON::Any.new(values.reject { |value| value.raw.nil? })
           end
@@ -199,7 +199,7 @@ module LangChain::Core
           hash["items"] = omitted(items)
         end
         if properties = hash["properties"]?.try(&.as_h?)
-          # Clés optionnelles détectées AVANT réécriture (union null).
+          # Optional keys detected BEFORE rewriting (null union).
           optional_keys = properties.select { |_, sub| null_union?(sub) }.keys
           hash["properties"] = JSON::Any.new(
             properties.map { |key, sub| {key, omitted(sub)} }.to_h
@@ -219,8 +219,8 @@ module LangChain::Core
       end
     end
 
-    # `true` si le fragment est une union de types dont `null`
-    # (optionnalité encodée par le générateur strict).
+    # `true` if the fragment is a union of types including `null`
+    # (optionality encoded by the strict generator).
     private def self.null_union?(sub : JSON::Any) : Bool
       return false unless hash = sub.as_h?
       return false unless type = hash["type"]?

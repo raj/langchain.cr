@@ -1,50 +1,50 @@
 require "log"
 
 module LangChain::Core
-  # Contrat LCEL des modèles de langage : `Runnable(PromptValue, AIMessage)`.
+  # LCEL contract of language models: `Runnable(PromptValue, AIMessage)`.
   #
-  # `Input` = `PromptValue` (le type abstrait) — les générics Crystal étant
-  # invariants, c'est ce contrat qui permet à `prompt | model | parser` de
-  # compiler (cf. implementation.md §2.4). L'appel direct avec une liste de
-  # messages reste disponible via la surcharge de commodité.
+  # `Input` = `PromptValue` (the abstract type) — Crystal generics being
+  # invariant, it is this contract that allows `prompt | model | parser` to
+  # compile (cf. implementation.md §2.4). Direct calling with a list of
+  # messages remains available via the convenience overload.
   abstract class BaseChatModel
     include Runnable(PromptValue, AIMessage)
 
     class_getter logger : Log = Log.for("langchain.cr")
 
-    # Le contrat LCEL : l'entrée est un PromptValue (String ou Chat).
+    # The LCEL contract: the input is a PromptValue (String or Chat).
     abstract def invoke(input : PromptValue, config : RunnableConfig? = nil) : AIMessage
 
-    # Commodité (hors contrat LCEL) : accepte directement une liste de messages.
-    # Annoter les littéraux : `[msg] of Message` (générics invariants).
+    # Convenience (outside the LCEL contract): directly accepts a list of messages.
+    # Annotate literals: `[msg] of Message` (invariant generics).
     def invoke(input : Array(Message), config : RunnableConfig? = nil) : AIMessage
       invoke(ChatPromptValue.new(input).as(PromptValue), config)
     end
 
-    # Streaming par bloc (itérateur avec yield). Retourne l'`AIMessage`
-    # complet reconstitué à l'issue du flux (`usage` inclus quand le
-    # fournisseur le rapporte). `config` : même rôle que pour `invoke`
-    # (`timeout` appliqué entre deux lectures du flux).
+    # Block streaming (iterator with yield). Returns the complete `AIMessage`
+    # rebuilt at the end of the stream (`usage` included when the
+    # provider reports it). `config`: same role as for `invoke`
+    # (`timeout` applied between two reads of the stream).
     abstract def stream(messages : Array(Message), config : RunnableConfig? = nil,
                         &block : AIMessageChunk ->) : AIMessage
 
-    # Streaming via Channel Crystal (CSP) : producteur/consommateur découplés.
+    # Streaming via Crystal Channel (CSP): decoupled producer/consumer.
     #
-    # Le canal est bufferisé : un consommateur lent ne bloque pas immédiatement
-    # la fiber productrice. En cas d'erreur du flux, l'exception n'est PAS
-    # relancée dans la fiber (« Unhandled exception in spawn », cf. revue du
-    # Sprint 0 sur batch) : elle est transmise au consommateur via
-    # `ChunkChannel#fail` — les fragments déjà émis sont livrés, puis
-    # `receive?` RELANCE l'exception d'origine en fin de flux (un échec
-    # n'est jamais confondu avec une fin normale).
+    # The channel is buffered: a slow consumer does not immediately block
+    # the producer fiber. If the stream errors, the exception is NOT
+    # re-raised in the fiber ("Unhandled exception in spawn", cf. Sprint 0 review
+    # on batch): it is passed to the consumer via
+    # `ChunkChannel#fail` — chunks already emitted are delivered, then
+    # `receive?` RE-RAISES the original exception at the end of the stream (a failure
+    # is never confused with a normal end).
     #
-    # Si le fournisseur rapporte la consommation, un fragment TERMINAL vide
-    # portant `usage` est émis avant la fermeture (cf. `AIMessageChunk#usage`)
-    # — le flux reste équivalent à l'`AIMessage` retourné par `stream`.
+    # If the provider reports consumption, an empty TERMINAL chunk
+    # carrying `usage` is emitted before closing (cf. `AIMessageChunk#usage`)
+    # — the stream remains equivalent to the `AIMessage` returned by `stream`.
     #
-    # ATTENTION : un consommateur qui abandonne un flux NON terminé doit
-    # fermer le canal (`channel.close`) — faute de quoi la fiber productrice
-    # reste bloquée en émission une fois le buffer plein.
+    # WARNING: a consumer abandoning an UNFINISHED stream must
+    # close the channel (`channel.close`) — otherwise the producer fiber
+    # stays blocked on sending once the buffer is full.
     STREAM_CHANNEL_BUFFER = 32
 
     def stream_channel(messages : Array(Message),
@@ -60,43 +60,43 @@ module LangChain::Core
           end
           channel.close
         rescue Channel::ClosedError
-          # Le consommateur a abandonné le flux (canal fermé de son côté).
+          # The consumer abandoned the stream (channel closed on its side).
         rescue ex
-          BaseChatModel.logger.debug(exception: ex) { "stream_channel : flux interrompu, erreur transmise au consommateur" }
+          BaseChatModel.logger.debug(exception: ex) { "stream_channel: interrupted stream, error passed to the consumer" }
           channel.fail(ex)
         end
       end
       channel
     end
 
-    # Pont LCEL → streaming natif (protocole producteur de `Chain#stream`) :
-    # fragmente sous entrée `PromptValue` du contrat LCEL. Les chaînes
-    # composées l'utilisent pour livrer les deltas du modèle à un
-    # consommateur (`consume_channel`) — ex. `prompt | model | parser`.
+    # LCEL → native streaming bridge (producer protocol of `Chain#stream`):
+    # chunks under a `PromptValue` input from the LCEL contract. Composed
+    # chains use it to deliver the model's deltas to a
+    # consumer (`consume_channel`) — e.g. `prompt | model | parser`.
     def stream_chunks_channel(input : PromptValue,
                               config : RunnableConfig? = nil) : Channel(AIMessageChunk)
       stream_channel(input.to_messages, config)
     end
 
-    # Les modèles sont les producteurs de fragments du protocole delta
+    # Models are the producers of chunks in the delta protocol
     # (cf. `Runnable#chunk_producer?`).
     def chunk_producer? : Bool
       true
     end
 
-    # Association d'outils (retourne une copie liée aux outils).
+    # Tool binding (returns a copy bound to the tools).
     #
-    # `tool_choice` contrôle la politique d'appel (`nil` = laisser le modèle
-    # décider, comportement par défaut de l'API) :
-    # `ToolChoice.auto / .none / .required / .tool("nom")`.
+    # `tool_choice` controls the calling policy (`nil` = let the model
+    # decide, the API default behavior):
+    # `ToolChoice.auto / .none / .required / .tool("name")`.
     abstract def bind_tools(tools : Array(Tool), tool_choice : ToolChoice? = nil) : BaseChatModel
 
-    # Contrainte de format de sortie (retourne une copie liée au format).
-    # Concret (et non abstrait) pour ne pas casser les modèles custom :
-    # le contrat par défaut signale explicitement l'absence de support.
+    # Output format constraint (returns a copy bound to the format).
+    # Concrete (not abstract) so as not to break custom models:
+    # the default contract explicitly signals the lack of support.
     def with_response_format(format : ResponseFormat) : BaseChatModel
       raise NotImplementedError.new(
-        "#{self.class} ne supporte pas response_format (with_response_format)")
+        "#{self.class} does not support response_format (with_response_format)")
     end
   end
 end

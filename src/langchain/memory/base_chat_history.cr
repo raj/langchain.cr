@@ -1,6 +1,6 @@
 module LangChain::Memory
-  # Contrat commun pour l'historique et la mémoire de conversation.
-  # Les messages sont stockés sous forme de `Core::Message` polymorphes.
+  # Common contract for conversation history and memory.
+  # Messages are stored as polymorphic `Core::Message`s.
   abstract class BaseChatHistory
     abstract def messages : Array(Core::Message)
     abstract def add_message(message : Core::Message) : Nil
@@ -22,21 +22,21 @@ module LangChain::Memory
       add_message(Core::SystemMessage.new(content))
     end
 
-    # Sérialisation JSON pour persistance (fichiers, bases de données, cache).
+    # JSON serialization for persistence (files, databases, cache).
     def to_json : String
       messages.to_json
     end
 
-    # Charge une conversation sérialisée (via `to_json`) DANS cette instance :
-    # le contenu courant est remplacé. Retourne `self` pour chaîner.
+    # Loads a serialized conversation (via `to_json`) INTO this instance:
+    # the current content is replaced. Returns `self` for chaining.
     #
     # ```
     # history = InMemoryChatHistory.new.from_json(json)
-    # memory = WindowBufferMemory.new(k: 5).from_json(json) # fenêtre respectée
+    # memory = WindowBufferMemory.new(k: 5).from_json(json) # window respected
     # ```
     #
-    # `WindowBufferMemory` ne conserve ainsi que ses k derniers messages au
-    # chargement — la sémantique de la fenêtre glissante est préservée.
+    # `WindowBufferMemory` thus keeps only its last k messages on
+    # loading — the sliding window semantics are preserved.
     def from_json(json : String) : self
       parsed = Array(Core::Message).from_json(json)
       clear

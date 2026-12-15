@@ -7,7 +7,7 @@ struct CalculatorArgs
   include LangChain::Core::WithJsonSchema
 
   getter a : Int32
-  @[JSON::Field(description: "Second nombre à additionner")]
+  @[JSON::Field(description: "Second number to add")]
   getter b : Int32
 end
 
@@ -17,7 +17,7 @@ class CalculatorTool < LangChain::Core::TypedTool(CalculatorArgs)
   end
 
   def description : String
-    "Additionne deux nombres."
+    "Adds two numbers together."
   end
 
   def execute(args : CalculatorArgs) : String
@@ -40,7 +40,7 @@ class SearchTool < LangChain::Core::TypedTool(SearchArgs)
   end
 
   def description : String
-    "Recherche documentaire."
+    "Document search."
   end
 
   def execute(args : SearchArgs) : String
@@ -55,7 +55,7 @@ struct Address
   getter city : String
 end
 
-# Imbriqué NILABLE : en mode strict, l'objet doit être unionné avec null.
+# NILABLE nested: in strict mode, the object must be unioned with null.
 struct ShipmentArgs
   include JSON::Serializable
   include LangChain::Core::WithJsonSchema
@@ -78,7 +78,7 @@ class ExplodingTool < LangChain::Core::Tool
   end
 
   def description : String
-    "Échoue systématiquement."
+    "Always fails."
   end
 
   def parameters_schema : JSON::Any
@@ -106,10 +106,10 @@ struct TaggedArgs
   include JSON::Serializable
   include LangChain::Core::WithJsonSchema
 
-  @[JSON::Field(key: "userName", description: "Nom affiché")]
+  @[JSON::Field(key: "userName", description: "Displayed name")]
   getter user_name : String
   @[JSON::Field(ignore: true)]
-  getter cache : String = "interne"
+  getter cache : String = "internal"
   @[JSON::Field(ignore_deserialize: true)]
   getter computed : Int32 = 0
   getter tags : Array(String)
@@ -124,7 +124,7 @@ struct WeatherReport
   getter temperature : Int32
 end
 
-# Modèle echo acceptant la contrainte de format natif (trace le format reçu).
+# Echo model accepting the native format constraint (records the received format).
 class NativeEchoModel < EchoModel
   property last_format : LangChain::Core::ResponseFormat?
 
@@ -134,7 +134,7 @@ class NativeEchoModel < EchoModel
   end
 end
 
-# Modèle scripté acceptant la contrainte natif (trace les messages reçus).
+# Scripted model accepting the native constraint (records the received messages).
 class NativeScriptedModel < ScriptedChatModel
   def with_response_format(format : LangChain::Core::ResponseFormat) : LangChain::Core::BaseChatModel
     self
@@ -143,7 +143,7 @@ end
 
 module LangChain::Core
   describe WithJsonSchema do
-    it "génère un schéma object avec propriétés typées" do
+    it "generates an object schema with typed properties" do
       schema = CalculatorArgs.json_schema
       schema["type"].as_s.should eq("object")
 
@@ -152,23 +152,23 @@ module LangChain::Core
 
       b = schema["properties"]["b"]
       b["type"].as_s.should eq("integer")
-      b["description"].as_s.should eq("Second nombre à additionner")
+      b["description"].as_s.should eq("Second number to add")
     end
 
-    it "marque required uniquement les ivar obligatoires" do
+    it "marks only mandatory ivars as required" do
       schema = SearchArgs.json_schema
       required = schema["required"].as_a.map(&.as_s)
       required.should contain("query")
-      required.should_not contain("limit")   # valeur par défaut
+      required.should_not contain("limit")   # default value
       required.should_not contain("verbose") # nilable
     end
 
-    it "mappe Bool et laisse les types non mappés en schéma libre" do
+    it "maps Bool and leaves unmapped types as a free schema" do
       schema = SearchArgs.json_schema
       schema["properties"]["verbose"]["type"].as_s.should eq("boolean")
     end
 
-    it "génère récursivement les schémas imbriqués" do
+    it "recursively generates nested schemas" do
       schema = PersonArgs.json_schema
       address = schema["properties"]["address"]
       address["type"].as_s.should eq("object")
@@ -177,22 +177,22 @@ module LangChain::Core
     end
   end
 
-  describe "WithJsonSchema — fidélité à JSON::Serializable" do
-    it "utilise la clé JSON de @[JSON::Field(key:)] et non le nom de l'ivar" do
+  describe "WithJsonSchema — fidelity to JSON::Serializable" do
+    it "uses the JSON key from @[JSON::Field(key:)] rather than the ivar name" do
       schema = TaggedArgs.json_schema
       schema["properties"]["userName"]["type"].as_s.should eq("string")
-      schema["properties"]["userName"]["description"].as_s.should eq("Nom affiché")
+      schema["properties"]["userName"]["description"].as_s.should eq("Displayed name")
       schema["properties"]["user_name"]?.should be_nil
       schema["required"].as_a.map(&.as_s).should contain("userName")
     end
 
-    it "omet les champs ignore / ignore_deserialize (jamais lus par from_json)" do
+    it "omits ignore / ignore_deserialize fields (never read by from_json)" do
       props = TaggedArgs.json_schema(strict: true)["properties"].as_h
       props.has_key?("cache").should be_false
       props.has_key?("computed").should be_false
     end
 
-    it "décrit les éléments des tableaux (items), récursivement" do
+    it "describes array elements (items), recursively" do
       props = TaggedArgs.json_schema["properties"]
       props["tags"]["items"]["type"].as_s.should eq("string")
       props["matrix"]["items"]["type"].as_s.should eq("array")
@@ -202,32 +202,32 @@ module LangChain::Core
       stops["properties"]["city"]["type"].as_s.should eq("string")
     end
 
-    it "propage le mode strict aux objets des tableaux" do
+    it "propagates strict mode to objects in arrays" do
       props = TaggedArgs.json_schema(strict: true)["properties"]
       props["stops"]["items"]["additionalProperties"].as_bool.should be_false
       props["matrix"]["type"].as_a.map(&.as_s).should eq(["array", "null"])
     end
 
-    it "mappe un enum sur string + enum (forme de to_json)" do
+    it "maps an enum to string + enum (to_json form)" do
       priority = TaggedArgs.json_schema["properties"]["priority"]
       priority["type"].as_s.should eq("string")
       priority["enum"].as_a.map(&.as_s).should eq(["low", "high_urgent"])
     end
 
-    it "strict : un enum optionnel admet null dans enum (pas seulement dans type)" do
-      # Revue : `type: ["string","null"]` mais `enum` sans null → null interdit.
+    it "strict: an optional enum allows null in enum (not only in type)" do
+      # Review: `type: ["string","null"]` but `enum` without null → null forbidden.
       priority = OptionalPriorityArgs.json_schema(strict: true)["properties"]["priority"]
       priority["type"].as_a.map(&.as_s).should eq(["string", "null"])
       priority["enum"].as_a.map(&.raw).should eq(["low", "high_urgent", nil])
-      # non strict : inchangé
+      # non-strict: unchanged
       OptionalPriorityArgs.json_schema["properties"]["priority"]["enum"].as_a.size.should eq(2)
-      # forme à omission (Anthropic) : null retiré avec l'union
+      # omission form (Anthropic): null removed along with the union
       omitted = LangChain::Core::JsonSchemaStrictifier.omission_form(OptionalPriorityArgs.json_schema(strict: true))
       omitted["properties"]["priority"]["enum"].as_a.map(&.raw).should eq(["low", "high_urgent"])
       OptionalPriorityArgs.from_json(%({"priority": null})).priority.should be_nil
     end
 
-    it "round-trip : un JSON conforme au schéma se désérialise" do
+    it "round-trip: JSON conforming to the schema deserializes" do
       args = TaggedArgs.from_json(%({"userName": "raj", "tags": ["a"], "stops": [{"city": "Lyon"}],
                                      "priority": "high_urgent", "matrix": [[1.5]]}))
       args.user_name.should eq("raj")
@@ -236,55 +236,55 @@ module LangChain::Core
     end
   end
 
-  describe "WithJsonSchema mode strict" do
-    it "unionne nilables et défauts avec null, exige tous les champs" do
+  describe "WithJsonSchema strict mode" do
+    it "unions nilables and defaults with null, requires all fields" do
       schema = SearchArgs.json_schema(strict: true)
 
       schema["additionalProperties"].as_bool.should be_false
       required = schema["required"].as_a.map(&.as_s)
-      required.should contain("query")   # déjà requis
-      required.should contain("limit")   # défaut : désormais requis
-      required.should contain("verbose") # nilable : désormais requis
+      required.should contain("query")   # already required
+      required.should contain("limit")   # default: now required
+      required.should contain("verbose") # nilable: now required
 
-      # nilable (Bool?) et défaut (Int32 = 5) : union null — from_json
-      # accepte null dans les deux cas (nil / défaut conservé).
+      # nilable (Bool?) and default (Int32 = 5): union with null — from_json
+      # accepts null in both cases (nil / default preserved).
       schema["properties"]["verbose"]["type"].as_a.map(&.as_s).should eq(["boolean", "null"])
       schema["properties"]["limit"]["type"].as_a.map(&.as_s).should eq(["integer", "null"])
-      # champ pur : pas d'union (null ferait échouer from_json)
+      # plain field: no union (null would make from_json fail)
       schema["properties"]["query"]["type"].as_s.should eq("string")
     end
 
-    it "propage le mode strict aux objets imbriqués requis" do
+    it "propagates strict mode to required nested objects" do
       schema = PersonArgs.json_schema(strict: true)
       address = schema["properties"]["address"]
-      address["type"].as_s.should eq("object") # requis : pas d'union
+      address["type"].as_s.should eq("object") # required: no union
       address["additionalProperties"].as_bool.should be_false
       address["required"].as_a.map(&.as_s).should eq(["city"])
     end
 
-    it "unionne un objet imbriqué nilable avec null" do
+    it "unions a nilable nested object with null" do
       schema = ShipmentArgs.json_schema(strict: true)
       address = schema["properties"]["address"]
       address["type"].as_a.map(&.as_s).should eq(["object", "null"])
       address["additionalProperties"].as_bool.should be_false
       schema["required"].as_a.map(&.as_s).should contain("address")
 
-      # round-trip : l'union reflète les capacités réelles de from_json
-      ShipmentArgs.from_json(%({"label": "colis", "address": null})).address.should be_nil
-      ShipmentArgs.from_json(%({"label": "colis"})).address.should be_nil
+      # round-trip: the union reflects from_json's real capabilities
+      ShipmentArgs.from_json(%({"label": "parcel", "address": null})).address.should be_nil
+      ShipmentArgs.from_json(%({"label": "parcel"})).address.should be_nil
     end
 
-    it "round-trip : null accepté pour nilable/défaut, refusé pour un champ pur" do
+    it "round-trip: null accepted for nilable/default, rejected for a plain field" do
       parsed = SearchArgs.from_json(%({"query": "x", "limit": null, "verbose": null}))
-      parsed.limit.should eq(5) # null → défaut conservé
+      parsed.limit.should eq(5) # null → default preserved
       parsed.verbose.should be_nil
 
       expect_raises(JSON::SerializableError) do
-        SearchArgs.from_json(%({"query": null})) # champ pur : null interdit
+        SearchArgs.from_json(%({"query": null})) # plain field: null forbidden
       end
     end
 
-    it "laisse le mode non-strict strictement inchangé (sans argument)" do
+    it "leaves non-strict mode strictly unchanged (without argument)" do
       schema = SearchArgs.json_schema
       schema["additionalProperties"]?.should be_nil
       schema["required"].as_a.map(&.as_s).should eq(["query"])
@@ -293,34 +293,34 @@ module LangChain::Core
   end
 
   describe ToolChoice do
-    it "expose les constructeurs ergonomiques" do
+    it "exposes the ergonomic constructors" do
       ToolChoice.auto.kind.should eq(ToolChoice::Kind::Auto)
       ToolChoice.none.kind.should eq(ToolChoice::Kind::None)
       ToolChoice.required.kind.should eq(ToolChoice::Kind::Required)
     end
 
-    it "force un nom pour la variante Tool" do
+    it "forces a name for the Tool variant" do
       choice = ToolChoice.tool("get_weather")
       choice.tool?.should be_true
       choice.tool_name.should eq("get_weather")
     end
 
-    it "possède l'égalité structurelle" do
+    it "has structural equality" do
       ToolChoice.tool("a").should eq(ToolChoice.tool("a"))
       ToolChoice.tool("a").should_not eq(ToolChoice.tool("b"))
       ToolChoice.auto.should_not eq(ToolChoice.required)
     end
 
-    it "rejette Tool sans nom ou avec nom vide" do
-      expect_raises(ArgumentError, /exige un nom d'outil/) do
+    it "rejects Tool without a name or with an empty name" do
+      expect_raises(ArgumentError, /requires a tool name/) do
         ToolChoice.new(ToolChoice::Kind::Tool)
       end
-      expect_raises(ArgumentError, /nom d'outil non vide/) do
+      expect_raises(ArgumentError, /non-empty tool name/) do
         ToolChoice.new(ToolChoice::Kind::Tool, "")
       end
     end
 
-    it "porte le flag disable_parallel_tool_use via les factories" do
+    it "carries the disable_parallel_tool_use flag via the factories" do
       choice = ToolChoice.auto(disable_parallel_tool_use: true)
       choice.auto?.should be_true
       choice.disable_parallel_tool_use.should be_true
@@ -328,76 +328,76 @@ module LangChain::Core
       ToolChoice.required(disable_parallel_tool_use: true).disable_parallel_tool_use.should be_true
       ToolChoice.tool("echo", disable_parallel_tool_use: true).disable_parallel_tool_use.should be_true
 
-      # défaut : flag désactivé
+      # default: flag disabled
       ToolChoice.required.disable_parallel_tool_use.should be_false
       ToolChoice.tool("echo").disable_parallel_tool_use.should be_false
     end
 
-    it "distingue structuralement deux choix ne différant que par le flag" do
+    it "structurally distinguishes two choices differing only by the flag" do
       ToolChoice.auto.should_not eq(ToolChoice.auto(disable_parallel_tool_use: true))
       ToolChoice.auto(disable_parallel_tool_use: true)
         .should eq(ToolChoice.auto(disable_parallel_tool_use: true))
     end
 
-    it "rejette None + disable_parallel_tool_use (contradiction)" do
-      expect_raises(ArgumentError, /contradictoire/) do
+    it "rejects None + disable_parallel_tool_use (contradiction)" do
+      expect_raises(ArgumentError, /contradictory/) do
         ToolChoice.new(ToolChoice::Kind::None, disable_parallel_tool_use: true)
       end
     end
   end
 
   describe TypedTool do
-    it "expose le schéma OpenAI complet" do
+    it "exposes the full OpenAI schema" do
       tool = CalculatorTool.new
       schema = tool.to_openai_schema
       schema["type"].as_s.should eq("function")
       schema["function"]["name"].as_s.should eq("calculator")
-      schema["function"]["description"].as_s.should eq("Additionne deux nombres.")
+      schema["function"]["description"].as_s.should eq("Adds two numbers together.")
       schema["function"]["parameters"]["properties"]["a"]["type"].as_s.should eq("integer")
     end
 
-    it "désérialise les arguments et exécute" do
+    it "deserializes the arguments and executes" do
       CalculatorTool.new.call(%({"a": 2, "b": 40})).should eq("42")
       SearchTool.new.call(%({"query": "crystal", "verbose": true}))
         .should eq("crystal (5, verbose=true)")
     end
 
-    it "lève ToolExecutionError sur arguments invalides" do
-      expect_raises(Errors::ToolExecutionError, /Arguments invalides pour l'outil 'calculator'/) do
-        CalculatorTool.new.call(%({"a": "pas un int", "b": 1}))
+    it "raises ToolExecutionError on invalid arguments" do
+      expect_raises(Errors::ToolExecutionError, /Invalid arguments for tool 'calculator'/) do
+        CalculatorTool.new.call(%({"a": "not an int", "b": 1}))
       end
     end
 
-    it "wrappe aussi les champs requis manquants (JSON::SerializableError)" do
-      # Revue : `from_json("{}")` lève SerializableError, pas ParseException.
-      expect_raises(Errors::ToolExecutionError, /Arguments invalides pour l'outil 'calculator'/) do
+    it "also wraps missing required fields (JSON::SerializableError)" do
+      # Review: `from_json("{}")` raises SerializableError, not ParseException.
+      expect_raises(Errors::ToolExecutionError, /Invalid arguments for tool 'calculator'/) do
         CalculatorTool.new.call(%({}))
       end
     end
 
-    it "n'impute pas au modèle une erreur JSON levée DANS execute" do
-      tool = TypedLambdaTool(SearchArgs).new("api", "Appelle une API") do |_|
-        JSON.parse("{réponse d'api cassée") # erreur interne à l'outil
-        "jamais"
+    it "does not blame the model for a JSON error raised INSIDE execute" do
+      tool = TypedLambdaTool(SearchArgs).new("api", "Calls an API") do |_|
+        JSON.parse("{broken api response") # error internal to the tool
+        "never"
       end
       error = expect_raises(JSON::ParseException) { tool.call(%({"query": "x"})) }
-      error.message.not_nil!.should_not contain("Arguments invalides")
+      error.message.not_nil!.should_not contain("Invalid arguments")
     end
 
-    it "supporte TypedLambdaTool via DSL" do
-      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche rapide") do |args|
+    it "supports TypedLambdaTool via DSL" do
+      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Quick search") do |args|
         "result: #{args.query}"
       end
       tool.name.should eq("quick_search")
       tool.call(%({"query": "crystal-lang"})).should eq("result: crystal-lang")
     end
 
-    it "génère le schéma des TypedLambdaTool (régression macro inherited)" do
-      # Le bloc `macro inherited` de TypedTool matérialise parameters_schema
-      # dans chaque sous-classe concrète — sans lui, le dispatch générique
-      # échoue (« no overload matches #parameters_schema »). Cette spec
-      # verrouille le comportement (cf. typed_tool.cr).
-      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche rapide") do |args|
+    it "generates the TypedLambdaTool schema (inherited macro regression)" do
+      # TypedTool's `macro inherited` block materializes parameters_schema
+      # in each concrete subclass — without it, generic dispatch
+      # fails ("no overload matches #parameters_schema"). This spec
+      # pins the behavior (see typed_tool.cr).
+      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Quick search") do |args|
         args.query
       end
       tool.parameters_schema["properties"]["query"]["type"].as_s.should eq("string")
@@ -405,16 +405,16 @@ module LangChain::Core
         .as_a.map(&.as_s).should contain("query")
     end
 
-    it "supporte LambdaTool direct" do
-      tool = LambdaTool.new("raw_tool", "Outil brut") do |raw|
+    it "supports direct LambdaTool" do
+      tool = LambdaTool.new("raw_tool", "Raw tool") do |raw|
         "echo: #{raw}"
       end
       tool.call(%({"hello": "world"})).should eq("echo: {\"hello\": \"world\"}")
     end
   end
 
-  describe "outils stricts" do
-    it "TypedTool strict : parameters_schema en mode strict" do
+  describe "strict tools" do
+    it "strict TypedTool: parameters_schema in strict mode" do
       tool = SearchTool.new
       tool.strict = true
       tool.strict?.should be_true
@@ -425,7 +425,7 @@ module LangChain::Core
       schema["required"].as_a.map(&.as_s).should contain("verbose")
     end
 
-    it "TypedTool non strict : schéma et drapeau inchangés (aucun impact wire)" do
+    it "non-strict TypedTool: schema and flag unchanged (no wire impact)" do
       tool = SearchTool.new
       tool.strict?.should be_false
       schema = tool.parameters_schema
@@ -433,7 +433,7 @@ module LangChain::Core
       schema["properties"]["verbose"]["type"].as_s.should eq("boolean")
     end
 
-    it "to_openai_schema n'émet function.strict que si le drapeau est posé" do
+    it "to_openai_schema only emits function.strict when the flag is set" do
       SearchTool.new.to_openai_schema["function"].as_h["strict"]?.should be_nil
 
       tool = SearchTool.new
@@ -441,22 +441,22 @@ module LangChain::Core
       tool.to_openai_schema["function"].as_h["strict"].as_bool.should be_true
     end
 
-    it "TypedLambdaTool accepte strict: en paramètre nommé" do
-      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Recherche", strict: true) do |args|
+    it "TypedLambdaTool accepts strict: as a named parameter" do
+      tool = TypedLambdaTool(SearchArgs).new("quick_search", "Search", strict: true) do |args|
         args.query
       end
       tool.strict?.should be_true
       tool.parameters_schema["additionalProperties"].as_bool.should be_false
     end
 
-    it "LambdaTool porte le drapeau (schéma brut : responsabilité de l'auteur)" do
-      tool = LambdaTool.new("raw", "Outil brut", strict: true) { |raw| raw }
+    it "LambdaTool carries the flag (raw schema: author's responsibility)" do
+      tool = LambdaTool.new("raw", "Raw tool", strict: true) { |raw| raw }
       tool.strict?.should be_true
     end
   end
 
   describe ToolRegistry do
-    it "enregistre, cherche et exécute" do
+    it "registers, looks up and executes" do
       registry = ToolRegistry.new
       registry.register(CalculatorTool.new).register(SearchTool.new)
 
@@ -466,13 +466,13 @@ module LangChain::Core
       registry.execute("calculator", %({"a": 20, "b": 22})).should eq("42")
     end
 
-    it "lève ToolNotFoundError pour un outil inconnu" do
-      expect_raises(Errors::ToolNotFoundError, /Tool not found: mystere/) do
-        ToolRegistry.new.execute("mystere", "{}")
+    it "raises ToolNotFoundError for an unknown tool" do
+      expect_raises(Errors::ToolNotFoundError, /Tool not found: mystery/) do
+        ToolRegistry.new.execute("mystery", "{}")
       end
     end
 
-    it "normalise les erreurs d'exécution en ToolExecutionError" do
+    it "normalizes execution errors into ToolExecutionError" do
       registry = ToolRegistry.new.register(ExplodingTool.new)
       expect_raises(Errors::ToolExecutionError, /kaboom/) do
         registry.execute("boom", "{}")
@@ -481,7 +481,7 @@ module LangChain::Core
   end
 
   describe StructuredOutputRunnable do
-    it "extrait un type métier en fin de chaîne LCEL" do
+    it "extracts a domain type at the end of an LCEL chain" do
       prompt = PromptTemplate.from_template("{json}")
       structured = StructuredOutputRunnable(WeatherReport).new(EchoModel.new)
       chain = prompt | structured
@@ -491,22 +491,22 @@ module LangChain::Core
       report.temperature.should eq(20)
     end
 
-    it "assainit les clôtures Markdown" do
+    it "sanitizes Markdown fences" do
       structured = StructuredOutputRunnable(WeatherReport).new(EchoModel.new)
       value = StringPromptValue.new("```json\n{\"city\": \"Lyon\", \"temperature\": 15}\n```")
       structured.invoke(value).city.should eq("Lyon")
     end
 
-    it "lève OutputParserError sur une réponse non conforme" do
+    it "raises OutputParserError on a non-conforming response" do
       structured = StructuredOutputRunnable(WeatherReport).new(EchoModel.new)
-      expect_raises(Errors::OutputParserError, /n'est pas un .* valide/) do
-        structured.invoke(StringPromptValue.new("je ne parle pas JSON"))
+      expect_raises(Errors::OutputParserError, /is not a valid .*/) do
+        structured.invoke(StringPromptValue.new("I don't speak JSON"))
       end
     end
   end
 
-  describe "StructuredOutputRunnable natif" do
-    it "délègue la contrainte à l'API et parse directement" do
+  describe "native StructuredOutputRunnable" do
+    it "delegates the constraint to the API and parses directly" do
       model = NativeEchoModel.new
       structured = StructuredOutputRunnable(SearchArgs).new(model, native: true)
 
@@ -518,22 +518,22 @@ module LangChain::Core
       format.schema.not_nil!["properties"]["query"]["type"].as_s.should eq("string")
     end
 
-    it "n'injecte PAS d'instruction système (le JSON est garanti par l'API)" do
+    it "does NOT inject a system instruction (JSON is guaranteed by the API)" do
       model = NativeScriptedModel.new([Core::AIMessage.new(%({"query": "films"}))])
       structured = StructuredOutputRunnable(SearchArgs).new(model, native: true)
 
-      structured.invoke(StringPromptValue.new("liste les films")).query.should eq("films")
-      model.calls.first.size.should eq(1) # juste le message utilisateur
+      structured.invoke(StringPromptValue.new("list the films")).query.should eq("films")
+      model.calls.first.size.should eq(1) # just the user message
     end
 
-    it "lève NotImplementedError si le modèle ne supporte pas response_format" do
+    it "raises NotImplementedError if the model does not support response_format" do
       structured = StructuredOutputRunnable(SearchArgs).new(EchoModel.new, native: true)
       expect_raises(NotImplementedError, /response_format/) do
         structured.invoke(StringPromptValue.new("{}"))
       end
     end
 
-    it "reste assouci : le sanitizeur rattrape les clôtures Markdown résiduelles" do
+    it "stays lenient: the sanitizer catches residual Markdown fences" do
       model = NativeEchoModel.new
       structured = StructuredOutputRunnable(SearchArgs).new(model, native: true)
 
@@ -542,82 +542,82 @@ module LangChain::Core
     end
   end
 
-  describe "StructuredOutputRunnable réparation" do
-    it "répare une première réponse invalide en réinjectant l'erreur" do
+  describe "StructuredOutputRunnable repair" do
+    it "repairs an invalid first response by feeding back the error" do
       model = ScriptedChatModel.new([
-        AIMessage.new("je ne parle pas JSON"),
+        AIMessage.new("I don't speak JSON"),
         AIMessage.new(%({"city": "Paris", "temperature": 20})),
       ])
       structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 2)
 
       structured.invoke(StringPromptValue.new("x")).city.should eq("Paris")
 
-      # Le 2e appel porte la réponse fautive puis le feedback de parsing.
+      # The 2nd call carries the faulty response followed by the parsing feedback.
       second_call = model.calls[1].map(&.content)
-      second_call.should contain("je ne parle pas JSON")
-      second_call.join(" ").should match(/n'est pas un .*WeatherReport.* valide/)
+      second_call.should contain("I don't speak JSON")
+      second_call.join(" ").should match(/is not a valid .*WeatherReport.*/)
     end
 
-    it "repair_attempts négatif → ArgumentError (plus de boucle infinie)" do
-      model = ScriptedChatModel.new([AIMessage.new("invalide")])
+    it "negative repair_attempts → ArgumentError (no more infinite loop)" do
+      model = ScriptedChatModel.new([AIMessage.new("invalid")])
       expect_raises(ArgumentError, /repair_attempts/) do
         StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: -1)
       end
     end
 
-    it "repair_attempts: 0 → échec immédiat" do
-      model = ScriptedChatModel.new([AIMessage.new("je ne parle pas JSON")])
+    it "repair_attempts: 0 → immediate failure" do
+      model = ScriptedChatModel.new([AIMessage.new("I don't speak JSON")])
       structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 0)
 
-      expect_raises(Errors::OutputParserError, /tentative/) do
+      expect_raises(Errors::OutputParserError, /attempt/) do
         structured.invoke(StringPromptValue.new("x"))
       end
       model.calls.size.should eq(1)
     end
 
-    it "épuise les tentatives → OutputParserError mentionnant l'épuisement" do
+    it "exhausts attempts → OutputParserError mentioning exhaustion" do
       model = ScriptedChatModel.new([
-        AIMessage.new("invalide 1"),
-        AIMessage.new("invalide 2"),
-        AIMessage.new("invalide 3"),
+        AIMessage.new("invalid 1"),
+        AIMessage.new("invalid 2"),
+        AIMessage.new("invalid 3"),
       ])
       structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 2)
 
-      expect_raises(Errors::OutputParserError, /tentative/) do
+      expect_raises(Errors::OutputParserError, /attempt/) do
         structured.invoke(StringPromptValue.new("x"))
       end
       model.calls.size.should eq(3)
     end
 
-    it "mode natif : la réparation fonctionne aussi" do
+    it "native mode: repair works too" do
       model = NativeScriptedModel.new([
-        AIMessage.new("pas json"),
+        AIMessage.new("not json"),
         AIMessage.new(%({"query": "ok"})),
       ])
       structured = StructuredOutputRunnable(SearchArgs).new(model, native: true, repair_attempts: 2)
 
-      structured.invoke(StringPromptValue.new("liste")).query.should eq("ok")
+      structured.invoke(StringPromptValue.new("list")).query.should eq("ok")
       model.calls.size.should eq(2)
     end
 
-    it "mode natif : la réparation ne modifie pas le prompt de l'appelant" do
-      # Revue : `to_messages` exposait le tableau interne du ChatPromptValue,
-      # auquel la boucle de réparation ajoutait ses messages.
+    it "native mode: repair does not modify the caller's prompt" do
+      # Review: `to_messages` exposed the internal array of the ChatPromptValue,
+      # to which the repair loop added its messages.
       model = NativeScriptedModel.new([
-        AIMessage.new("pas json"),
+        AIMessage.new("not json"),
         AIMessage.new(%({"query": "ok"})),
       ])
-      prompt = ChatPromptValue.new([HumanMessage.new("liste").as(Message)])
+      prompt = ChatPromptValue.new([HumanMessage.new("list").as(Message)])
       StructuredOutputRunnable(SearchArgs).new(model, native: true).invoke(prompt)
       prompt.messages.size.should eq(1)
     end
 
-    it "le message d'erreur final porte la cause" do
-      # city : String reçoit 42 → l'erreur de parsing mentionne le type.
+    it "the final error message carries the cause" do
+      # city: String receives 42 → the parsing error mentions the type.
       model = ScriptedChatModel.new([AIMessage.new(%({"city": 42}))])
       structured = StructuredOutputRunnable(WeatherReport).new(model, repair_attempts: 0)
 
-      error = expect_raises(Errors::OutputParserError, /tentative/) do
+      error = expect_raises(Errors::OutputParserError, /attempt/) do
         structured.invoke(StringPromptValue.new("x"))
       end
       error.message.not_nil!.should contain("WeatherReport")

@@ -1,6 +1,6 @@
 module LangChain::Providers
-  # Modèle d'embeddings Ollama local via l'endpoint compatible OpenAI `/v1`.
-  # Modèle recommandé : `nomic-embed-text` ou `all-minilm`.
+  # Local Ollama embeddings model via the OpenAI-compatible endpoint `/v1`.
+  # Recommended model: `nomic-embed-text` or `all-minilm`.
   #
   # ```
   # embeddings = OllamaEmbeddings.new("nomic-embed-text")

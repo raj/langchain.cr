@@ -1,5 +1,5 @@
 module LangChain::Core
-  # Compteur de consommation de tokens rapporté par le fournisseur.
+  # Token consumption counter reported by the provider.
   struct TokenUsage
     include JSON::Serializable
 

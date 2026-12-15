@@ -1,10 +1,10 @@
 require "../src/langchain"
 
-# Exemple 3 : Composition typée LCEL (LangChain Expression Language).
-# Pipeline composable : `PromptTemplate | BaseChatModel | OutputParser`.
+# Example 3: Typed LCEL (LangChain Expression Language) composition.
+# Composable pipeline: `PromptTemplate | BaseChatModel | OutputParser`.
 
 prompt = LangChain::Core::PromptTemplate.from_template(
-  "Traduis l'expression suivante en espagnol, italien et japonais : {expression}"
+  "Translate the following expression into Spanish, Italian and Japanese: {expression}"
 )
 
 model = LangChain::Providers::OpenAIChatModel.new(
@@ -14,16 +14,16 @@ model = LangChain::Providers::OpenAIChatModel.new(
 
 parser = LangChain::Core::StringOutputParser.new
 
-# Composition via l'opérateur pipe (|)
+# Composition via the pipe operator (|)
 chain = prompt | model | parser
 
-puts "== Chaîne LCEL assemblée =="
-puts "Entrée : Hash(String, String) -> Prompt -> Model -> OutputParser -> String"
+puts "== LCEL chain assembled =="
+puts "Input: Hash(String, String) -> Prompt -> Model -> OutputParser -> String"
 
 if ENV["OPENAI_API_KEY"]?
-  result = chain.invoke({"expression" => "Bonjour tout le monde"})
-  puts "\nRésultat :"
+  result = chain.invoke({"expression" => "Hello everyone"})
+  puts "\nResult:"
   puts result
 else
-  puts "\n[Mode démo sans clé API] Chaîne validée à la compilation."
+  puts "\n[Demo mode without an API key] Chain validated at compile time."
 end

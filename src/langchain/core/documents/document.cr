@@ -1,6 +1,6 @@
 module LangChain::Core
-  # Représentation atomique d'un contenu textuel annoté de métadonnées,
-  # unité fondamentale du pipeline RAG (ingestion, découpage, stockage, recherche).
+  # Atomic representation of textual content annotated with metadata,
+  # the fundamental unit of the RAG pipeline (ingestion, splitting, storage, search).
   struct Document
     include JSON::Serializable
 

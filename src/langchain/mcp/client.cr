@@ -1,25 +1,25 @@
 require "log"
 
 module LangChain::MCP
-  # Client Model Context Protocol (MCP) communiquant par JSON-RPC 2.0.
-  # Permet d'intégrer des outils distants ou locaux (stdio / processus fils)
-  # directement dans l'écosystème de langchain.cr.
+  # Model Context Protocol (MCP) client communicating via JSON-RPC 2.0.
+  # Integrates remote or local tools (stdio / child processes)
+  # directly into the langchain.cr ecosystem.
   #
-  # Conformité protocolaire :
-  # - le handshake `initialize` → `notifications/initialized` est effectué à
-  #   la construction (les serveurs MCP refusent les requêtes avant) ;
-  # - les réponses sont appariées par identifiant de requête : notifications
-  #   serveur (logs, progression) et réponses tardives sont ignorées ;
-  # - chaque lecture est bornée par un timeout (`MCPTimeoutError`).
+  # Protocol compliance:
+  # - the `initialize` → `notifications/initialized` handshake is performed at
+  #   construction (MCP servers refuse requests before it);
+  # - responses are matched by request identifier: server
+  #   notifications (logs, progress) and late responses are ignored;
+  # - each read is bounded by a timeout (`MCPTimeoutError`).
   class Client
     Log = ::Log.for("langchain.cr.mcp")
 
-    # Version du protocole demandée au handshake (la plus largement supportée).
+    # Protocol version requested at the handshake (the most widely supported).
     PROTOCOL_VERSION = "2024-11-05"
     DEFAULT_TIMEOUT  = 60.seconds
-    # Tampon de lignes entre la fiber de lecture et les requêtes en attente.
+    # Line buffer between the reading fiber and pending requests.
     LINE_BUFFER = 64
-    # Code JSON-RPC « méthode introuvable » (requêtes serveur non supportées).
+    # JSON-RPC "method not found" code (unsupported server requests).
     METHOD_NOT_FOUND = -32601
 
     @next_id = Atomic(Int64).new(0)
@@ -29,21 +29,21 @@ module LangChain::MCP
     @eof = false
     @closed = false
 
-    # Flux ENTRANT du client (sortie standard du serveur) — lecture.
+    # Client's INCOMING stream (server's standard output) — reading.
     getter in_io : IO
-    # Flux SORTANT du client (entrée standard du serveur) — écriture.
+    # Client's OUTGOING stream (server's standard input) — writing.
     getter out_io : IO
 
-    # Initialisation directe avec des flux IO (stdio, socket, mémoire, mock de test).
+    # Direct initialization with IO streams (stdio, socket, memory, test mock).
     #
-    # `handshake : false` saute l'échange d'initialisation (serveurs de test
-    # ou connexions déjà initialisées).
+    # `handshake : false` skips the initialization exchange (test servers
+    # or already-initialized connections).
     def initialize(@in_io : IO, @out_io : IO, @process : Process? = nil,
                    @timeout : Time::Span? = DEFAULT_TIMEOUT, handshake : Bool = true)
       perform_handshake if handshake
     end
 
-    # Démarre un serveur MCP en tant que processus fils via Stdio.
+    # Starts an MCP server as a child process via Stdio.
     def self.stdio(command : String, args : Array(String) = [] of String,
                    timeout : Time::Span? = DEFAULT_TIMEOUT) : self
       process = Process.new(
@@ -56,9 +56,9 @@ module LangChain::MCP
       new(process.output, process.input, process, timeout: timeout)
     end
 
-    # Liste tous les outils déclarés par le serveur MCP et les enveloppe
-    # en `Core::Tool` exploitables par un agent. Suit la pagination
-    # (`nextCursor`) jusqu'à la dernière page.
+    # Lists all tools declared by the MCP server and wraps them
+    # as `Core::Tool`s usable by an agent. Follows pagination
+    # (`nextCursor`) up to the last page.
     def list_tools : Array(Core::Tool)
       tools = [] of Core::Tool
       cursor = nil
@@ -67,12 +67,12 @@ module LangChain::MCP
         params["cursor"] = JSON::Any.new(cursor) if cursor
         response = send_request("tools/list", JSON::Any.new(params))
         if err = response.error
-          raise Errors::MCPError.new("Erreur MCP (#{err.code}): #{err.message}")
+          raise Errors::MCPError.new("MCP error (#{err.code}): #{err.message}")
         end
-        result = response.result || raise Errors::MCPError.new("Réponse MCP vide pour tools/list")
+        result = response.result || raise Errors::MCPError.new("Empty MCP response for tools/list")
 
         tools_json = result["tools"]?.try(&.as_a?) ||
-                     raise Errors::MCPError.new("Clé 'tools' absente de la réponse MCP")
+                     raise Errors::MCPError.new("Missing 'tools' key in MCP response")
         tools_json.each do |t_raw|
           defn = ToolDefinition.from_json(t_raw.to_json)
           tools << ToolAdapter.new(self, defn).as(Core::Tool)
@@ -84,7 +84,7 @@ module LangChain::MCP
       tools
     end
 
-    # Invoque un outil spécifique sur le serveur MCP.
+    # Invokes a specific tool on the MCP server.
     def call_tool(name : String, arguments : JSON::Any) : String
       params = JSON::Any.new({
         "name"      => JSON::Any.new(name),
@@ -94,23 +94,23 @@ module LangChain::MCP
       response = send_request("tools/call", params)
 
       if err = response.error
-        raise Errors::ToolExecutionError.new("Erreur MCP (#{err.code}): #{err.message}")
+        raise Errors::ToolExecutionError.new("MCP error (#{err.code}): #{err.message}")
       end
 
-      result = response.result || raise Errors::ToolExecutionError.new("Réponse MCP vide pour tools/call")
+      result = response.result || raise Errors::ToolExecutionError.new("Empty MCP response for tools/call")
 
       if result["isError"]?.try(&.as_bool?)
-        content_msg = content_text(result) || result["content"]?.try(&.to_json) || "Échec de l'outil MCP"
-        raise Errors::ToolExecutionError.new("Erreur d'exécution de l'outil MCP '#{name}' : #{content_msg}")
+        content_msg = content_text(result) || result["content"]?.try(&.to_json) || "MCP tool failure"
+        raise Errors::ToolExecutionError.new("Error executing MCP tool '#{name}': #{content_msg}")
       end
 
       content_text(result) || result.to_json
     end
 
-    # Ferme les flux et le processus sous-jacent s'il existe (attend sa
-    # fin : pas de processus zombie). Sans verrou : une requête en attente
-    # est débloquée par la fermeture du flux (`MCPError`) au lieu de bloquer
-    # `close` indéfiniment.
+    # Closes the streams and the underlying process if any (waits for its
+    # end: no zombie process). Without a lock: a pending request
+    # is unblocked by closing the stream (`MCPError`) instead of blocking
+    # `close` indefinitely.
     def close : Nil
       return if @closed
       @closed = true
@@ -123,18 +123,18 @@ module LangChain::MCP
       end
     end
 
-    # Texte agrégé des blocs `content` de type texte (`nil` si aucun).
+    # Aggregated text of `content` blocks of text type (`nil` if none).
     private def content_text(result : JSON::Any) : String?
       content = result["content"]?.try(&.as_a?) || return
       texts = content.compact_map { |item| item["text"]?.try(&.as_s?) }
       texts.empty? ? nil : texts.join("\n")
     end
 
-    # --- Handshake MCP ---
+    # --- MCP handshake ---
 
-    # Le protocole EXIGE l'échange initialize avant toute requête : le
-    # serveur annonce ses capacités, le client notifie la fin d'init.
-    # (la plupart des serveurs rejettent `tools/list` sans cela).
+    # The protocol REQUIRES the initialize exchange before any request: the
+    # server announces its capabilities, the client notifies the end of init.
+    # (most servers reject `tools/list` without it).
     private def perform_handshake : Nil
       params = JSON::Any.new({
         "protocolVersion" => JSON::Any.new(PROTOCOL_VERSION),
@@ -146,17 +146,17 @@ module LangChain::MCP
       })
       response = send_request("initialize", params)
       if err = response.error
-        raise Errors::MCPError.new("Handshake MCP échoué (#{err.code}): #{err.message}")
+        raise Errors::MCPError.new("MCP handshake failed (#{err.code}): #{err.message}")
       end
 
       notification = JSONRPCNotification.new("notifications/initialized")
       @mutex.synchronize { write_line(notification.to_json) }
     end
 
-    # --- Transport JSON-RPC ---
+    # --- JSON-RPC transport ---
 
     private def send_request(method : String, params : JSON::Any) : JSONRPCResponse
-      raise Errors::MCPError.new("Client MCP fermé") if @closed
+      raise Errors::MCPError.new("MCP client closed") if @closed
       id = @next_id.add(1) + 1
       request = JSONRPCRequest.new(id, method, params)
 
@@ -166,30 +166,30 @@ module LangChain::MCP
       end
     end
 
-    # Écriture d'une ligne JSON-RPC (appelant : détient `@mutex`).
+    # Writing of a JSON-RPC line (caller: holds `@mutex`).
     private def write_line(json : String) : Nil
       @out_io.puts(json)
       @out_io.flush
     rescue ex : IO::Error
-      raise Errors::MCPError.new("Écriture impossible vers le serveur MCP : #{ex.message}")
+      raise Errors::MCPError.new("Unable to write to MCP server: #{ex.message}")
     end
 
-    # Lit les messages jusqu'à la réponse portant l'identifiant ATTENDU.
-    # Sans cet appariement, un serveur bavard décalerait toutes les
-    # réponses d'un cran. Sont traités en chemin :
-    # - lignes non-JSON parasites (bannières, logs sur stdout) : ignorées ;
-    # - notifications serveur (`method` sans `id`) : ignorées ;
-    # - REQUÊTES serveur (`method` + `id`, p.ex. `ping`) : répondues —
-    #   jamais confondues avec la réponse attendue, même à id identique
-    #   (les deux camps numérotent indépendamment) ;
-    # - réponses tardives (requête précédente expirée) : ignorées.
+    # Reads messages until the response bearing the EXPECTED identifier.
+    # Without this matching, a chatty server would shift all
+    # responses by one. Handled along the way:
+    # - stray non-JSON lines (banners, logs on stdout): ignored;
+    # - server notifications (`method` without `id`): ignored;
+    # - server REQUESTS (`method` + `id`, e.g. `ping`): answered —
+    #   never mistaken for the expected response, even with an identical id
+    #   (both sides number independently);
+    # - late responses (previous request expired): ignored.
     private def await_response(expected_id : Int64) : JSONRPCResponse
       loop do
         line = read_line
         message = begin
           JSON.parse(line)
         rescue JSON::ParseException
-          Log.debug { "ligne MCP non-JSON ignorée : #{line.each_char.first(80).join}" }
+          Log.debug { "non-JSON MCP line ignored: #{line.each_char.first(80).join}" }
           next
         end
         next unless message.as_h?
@@ -198,7 +198,7 @@ module LangChain::MCP
           if raw_id = message["id"]?
             answer_server_request(raw_id, method)
           else
-            Log.debug { "notification MCP ignorée : #{method}" }
+            Log.debug { "ignored MCP notification: #{method}" }
           end
           next
         end
@@ -207,18 +207,18 @@ module LangChain::MCP
           begin
             return JSONRPCResponse.from_json(line)
           rescue ex : JSON::ParseException
-            raise Errors::MCPError.new("Réponse MCP malformée : #{ex.message}")
+            raise Errors::MCPError.new("Malformed MCP response: #{ex.message}")
           end
         end
-        Log.debug { "message MCP hors-séquence ignoré (id #{message["id"]?.inspect}, attendu #{expected_id})" }
+        Log.debug { "ignored out-of-sequence MCP message (id #{message["id"]?.inspect}, expected #{expected_id})" }
       end
     end
 
-    # Réponse aux requêtes initiées par le serveur : `ping` (keep-alive
-    # exigé par la spec) ; toute autre méthode (`roots/list`,
-    # `sampling/createMessage`... — capacités non annoncées au handshake)
-    # reçoit « méthode introuvable » plutôt qu'un silence qui bloquerait le
-    # serveur. L'id est renvoyé tel quel (entier OU chaîne).
+    # Response to server-initiated requests: `ping` (keep-alive
+    # required by the spec); any other method (`roots/list`,
+    # `sampling/createMessage`... — capabilities not announced at the handshake)
+    # receives "method not found" rather than a silence that would block the
+    # server. The id is returned as-is (integer OR string).
     private def answer_server_request(raw_id : JSON::Any, method : String) : Nil
       reply = {"jsonrpc" => JSON::Any.new("2.0"), "id" => raw_id} of String => JSON::Any
       if method == "ping"
@@ -226,20 +226,20 @@ module LangChain::MCP
       else
         reply["error"] = JSON::Any.new({
           "code"    => JSON::Any.new(METHOD_NOT_FOUND.to_i64),
-          "message" => JSON::Any.new("Méthode non supportée par le client : #{method}"),
+          "message" => JSON::Any.new("Method not supported by client: #{method}"),
         } of String => JSON::Any)
       end
       write_line(reply.to_json)
     end
 
-    # Lecture d'une ligne, bornée par le timeout.
+    # Reading of a line, bounded by the timeout.
     #
-    # Une UNIQUE fiber lit `@in_io` pour toute la vie du client et pousse
-    # les lignes dans un canal : après un timeout, la réponse tardive reste
-    # dans le canal (puis est ignorée par appariement d'id) au lieu d'être
-    # avalée par une fiber orpheline — le client reste synchronisé.
+    # A SINGLE fiber reads `@in_io` for the client's entire lifetime and pushes
+    # lines into a channel: after a timeout, the late response stays
+    # in the channel (then is ignored by id matching) instead of being
+    # swallowed by an orphaned fiber — the client stays synchronized.
     private def read_line : String
-      raise Errors::MCPError.new("Connexion MCP fermée inopinément") if @eof
+      raise Errors::MCPError.new("MCP connection closed unexpectedly") if @eof
       lines = (@lines ||= start_reader)
       line = if timeout = @timeout
                select
@@ -247,20 +247,20 @@ module LangChain::MCP
                  received
                when timeout(timeout)
                  raise Errors::MCPTimeoutError.new(
-                   "Pas de réponse du serveur MCP après #{timeout.total_seconds}s")
+                   "No response from MCP server after #{timeout.total_seconds}s")
                end
              else
                lines.receive
              end
       unless line
         @eof = true
-        raise Errors::MCPError.new("Connexion MCP fermée inopinément")
+        raise Errors::MCPError.new("MCP connection closed unexpectedly")
       end
       line
     end
 
-    # Fiber de lecture : une ligne par message ; `nil` signale la fin du
-    # flux (EOF ou erreur d'E/S), après quoi la fiber s'arrête.
+    # Reading fiber: one line per message; `nil` signals the end of the
+    # stream (EOF or I/O error), after which the fiber stops.
     private def start_reader : Channel(String?)
       channel = Channel(String?).new(LINE_BUFFER)
       spawn(name: "mcp-reader") do
@@ -274,12 +274,12 @@ module LangChain::MCP
           break if line.nil?
         end
       rescue Channel::ClosedError
-        # canal fermé : abandon propre
+        # closed channel: clean abandonment
       end
       channel
     end
   end
 
-  # Alias conforme à implementation.md §2.10
+  # Alias compliant with implementation.md §2.10
   alias MCPClient = Client
 end

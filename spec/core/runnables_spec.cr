@@ -1,11 +1,11 @@
 require "../spec_helper"
 require "../support/echo_model"
 
-# Modèle streamant un appel d'outil fragmenté + usage sur le message final.
+# Model streaming a fragmented tool call + usage on the final message.
 class ToolStreamModel < LangChain::Core::BaseChatModel
   FINAL = LangChain::Core::AIMessage.new(
     "",
-    [LangChain::Core::ToolCall.new("call_1", "meteo", %({"ville":"Paris"}))],
+    [LangChain::Core::ToolCall.new("call_1", "weather", %({"city":"Paris"}))],
     LangChain::Core::TokenUsage.new(3, 4, 7))
 
   def invoke(input : LangChain::Core::PromptValue,
@@ -15,7 +15,7 @@ class ToolStreamModel < LangChain::Core::BaseChatModel
 
   def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
              &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
-    yield LangChain::Core::AIMessageChunk.new("", [LangChain::Core::ToolCallChunk.new(0, "call_1", "meteo", %({"ville"))])
+    yield LangChain::Core::AIMessageChunk.new("", [LangChain::Core::ToolCallChunk.new(0, "call_1", "weather", %({"city"))])
     yield LangChain::Core::AIMessageChunk.new("", [LangChain::Core::ToolCallChunk.new(0, nil, nil, %(:"Paris"}))])
     FINAL
   end
@@ -26,8 +26,8 @@ class ToolStreamModel < LangChain::Core::BaseChatModel
   end
 end
 
-# Modèle à flux LONG (bien plus que le buffer du canal) signalant la fin de
-# sa fiber productrice — specs de l'interruption d'un stream.
+# LONG-stream model (well beyond the channel buffer) signaling the end of
+# its producing fiber — stream interruption specs.
 class LongStreamModel < LangChain::Core::BaseChatModel
   getter finished = Channel(Nil).new(1)
 
@@ -39,7 +39,7 @@ class LongStreamModel < LangChain::Core::BaseChatModel
   def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
              &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
     200.times { |i| yield LangChain::Core::AIMessageChunk.new("t#{i} ") }
-    LangChain::Core::AIMessage.new("fin")
+    LangChain::Core::AIMessage.new("end")
   ensure
     @finished.send(nil)
   end
@@ -53,7 +53,7 @@ end
 class StopStream < Exception
 end
 
-# Runnable qui trace la config reçue.
+# Runnable that records the received config.
 class ConfigSpy
   include LangChain::Core::Runnable(Int32, String)
 
@@ -65,7 +65,7 @@ class ConfigSpy
   end
 end
 
-# Runnable lent : garde la trace du pic de concurrence observé.
+# Slow runnable: keeps track of the observed concurrency peak.
 class ConcurrencyProbe
   include LangChain::Core::Runnable(Int32, Int32)
 
@@ -75,7 +75,7 @@ class ConcurrencyProbe
   def invoke(input : Int32, config : LangChain::Core::RunnableConfig? = nil) : Int32
     @current += 1
     @peak = @current if @current > @peak
-    sleep (input % 3).milliseconds # les entrées se terminent dans le désordre
+    sleep (input % 3).milliseconds # inputs finish out of order
     @current -= 1
     input * 2
   end
@@ -83,7 +83,7 @@ end
 
 class BoomError < Exception; end
 
-# Enumerable sans Indexable (vérifie le contrat de `batch`).
+# Enumerable without Indexable (checks the `batch` contract).
 class IntStream
   include Enumerable(Int32)
 
@@ -98,36 +98,36 @@ class FlakyRunnable
   include LangChain::Core::Runnable(Int32, String)
 
   def invoke(input : Int32, config : LangChain::Core::RunnableConfig? = nil) : String
-    raise BoomError.new("entrée #{input} en échec") if input == 2
+    raise BoomError.new("input #{input} failed") if input == 2
     "ok#{input}"
   end
 end
 
-# Modèle scripté streemant (spécifications du streaming LCEL composé).
+# Scripted streaming model (composed LCEL streaming specs).
 require "../support/stream_scripted_model"
 
 describe LangChain::Core::Runnable do
-  it "compose `prompt | model | parser` (contrat PromptValue)" do
-    prompt = LangChain::Core::PromptTemplate.from_template("Résume : {texte}")
+  it "composes `prompt | model | parser` (PromptValue contract)" do
+    prompt = LangChain::Core::PromptTemplate.from_template("Summarize: {text}")
     model = EchoModel.new
     parser = LangChain::Core::StringOutputParser.new
 
     chain = prompt | model | parser
-    chain.invoke({"texte" => "un long article"}).should eq("Résume : un long article")
+    chain.invoke({"text" => "a long article"}).should eq("Summarize: a long article")
   end
 
-  it "compose `chat_prompt | model`" do
+  it "composes `chat_prompt | model`" do
     chat_prompt = LangChain::Core::ChatPromptTemplate.from_messages([
-      {LangChain::Core::MessageRole::System, "Tu traduis vers l'anglais."},
-      {LangChain::Core::MessageRole::User, "{texte}"},
+      {LangChain::Core::MessageRole::System, "You translate into English."},
+      {LangChain::Core::MessageRole::User, "{text}"},
     ])
     chain = chat_prompt | EchoModel.new | LangChain::Core::StringOutputParser.new
-    result = chain.invoke({"texte" => "bonjour"})
-    result.should contain("bonjour")
-    result.should contain("anglais")
+    result = chain.invoke({"text" => "hello"})
+    result.should contain("hello")
+    result.should contain("English")
   end
 
-  it "chaîne des lambdas typés" do
+  it "chains typed lambdas" do
     upcase = LangChain::Core::LambdaRunnable(LangChain::Core::PromptValue, String).new(&.to_string.upcase)
     size = LangChain::Core::LambdaRunnable(String, Int32).new(&.size)
     template = LangChain::Core::PromptTemplate.from_template("Hi {n}")
@@ -136,65 +136,65 @@ describe LangChain::Core::Runnable do
     chain.invoke({"n" => "raj"}).should eq("HI RAJ".size)
   end
 
-  it "propage la config le long de la chaîne" do
+  it "propagates config along the chain" do
     spy = ConfigSpy.new
     chain = LangChain::Core::LambdaRunnable(Int32, Int32).new { |i| i + 1 } | spy
-    config = LangChain::Core::RunnableConfig.new(tags: ["recette"])
+    config = LangChain::Core::RunnableConfig.new(tags: ["recipe"])
     chain.invoke(1, config)
     received = spy.received_config
     received.should_not be_nil
-    received.not_nil!.tags.should eq(["recette"])
+    received.not_nil!.tags.should eq(["recipe"])
   end
 
   describe "batch" do
-    it "préserve l'ordre malgré des complétions désordonnées" do
+    it "preserves order despite out-of-order completions" do
       probe = ConcurrencyProbe.new
       probe.batch([3, 1, 2]).should eq([6, 2, 4])
-      probe.peak.should be > 1 # bien parallèle
+      probe.peak.should be > 1 # truly parallel
     end
 
-    it "borne la concurrence à max_concurrency" do
+    it "bounds concurrency to max_concurrency" do
       probe = ConcurrencyProbe.new
       probe.batch((1..12).to_a, LangChain::Core::RunnableConfig.new(max_concurrency: 3))
       probe.peak.should be <= 3
     end
 
-    it "accepte un Enumerable pur" do
+    it "accepts a plain Enumerable" do
       LangChain::Core::LambdaRunnable(Int32, Int32).new { |i| i }
         .batch(IntStream.new).should eq([1, 2, 3])
     end
 
-    it "propage l'exception à l'appelant sans blocage" do
+    it "propagates the exception to the caller without blocking" do
       flaky = FlakyRunnable.new
-      expect_raises(BoomError, /entrée 2/) do
+      expect_raises(BoomError, /input 2 failed/) do
         flaky.batch([1, 2, 3])
       end
     end
 
-    it "accepte des résultats nil légitimes (sortie nilable)" do
-      # Revue : nil servait aussi de marqueur « case vide » → NilAssertionError.
+    it "accepts legitimate nil results (nilable output)" do
+      # Review: nil also served as an "empty slot" marker → NilAssertionError.
       runnable = LangChain::Core::LambdaRunnable(String, String?).new { |s| s.empty? ? nil : s }
       runnable.batch(["", "a", ""]).should eq([nil, "a", nil])
     end
 
-    it "rejette max_concurrency < 1 au lieu de bloquer indéfiniment" do
+    it "rejects max_concurrency < 1 instead of blocking forever" do
       runnable = LangChain::Core::LambdaRunnable(Int32, Int32).new { |i| i }
       config = LangChain::Core::RunnableConfig.new(max_concurrency: 0)
       expect_raises(ArgumentError, /max_concurrency/) { runnable.batch([1], config) }
     end
   end
 
-  it "LambdaRunnable expose le constructeur ergonomique" do
+  it "LambdaRunnable exposes the ergonomic constructor" do
     runnable = LangChain::Core::LambdaRunnable(Int32, String).new(&.to_s)
     runnable.invoke(42).should eq("42")
   end
 
-  it "stream_channel transmet l'échec du flux au consommateur sans crasher la fiber" do
-    # Revue : une exception relancée dans la fiber spawnée tuerait le
-    # process (« Unhandled exception in spawn ») ; mais l'avaler ferait
-    # passer l'échec pour une fin normale. Elle est relancée côté
-    # consommateur, à la fin du flux.
-    model = EchoModel.new # stream lève NotImplementedError
+  it "stream_channel forwards stream failure to the consumer without crashing the fiber" do
+    # Review: an exception re-raised in the spawned fiber would kill the
+    # process ("Unhandled exception in spawn"); but swallowing it would
+    # pass the failure off as a normal end. It is re-raised on the
+    # consumer side, at the end of the stream.
+    model = EchoModel.new # stream raises NotImplementedError
     channel = model.stream_channel([LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
 
     received = [] of String
@@ -203,35 +203,35 @@ describe LangChain::Core::Runnable do
         received << chunk.content
       end
     end
-    received.should be_empty # flux interrompu avant tout chunk
+    received.should be_empty # stream cut off before any chunk
   end
 
-  it "stream_channel livre les fragments émis AVANT de relancer l'erreur d'origine" do
-    model = FailingStreamModel.new(deltas: ["Bon", "jour"])
+  it "stream_channel delivers fragments emitted BEFORE re-raising the original error" do
+    model = FailingStreamModel.new(deltas: ["Hel", "lo"])
     channel = model.stream_channel([LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
 
     received = [] of String
-    expect_raises(LangChain::Errors::AuthenticationError, /clé invalide/) do
+    expect_raises(LangChain::Errors::AuthenticationError, /invalid key/) do
       while chunk = channel.receive?
         received << chunk.content
       end
     end
-    received.should eq(["Bon", "jour"])
+    received.should eq(["Hel", "lo"])
   end
 
-  it "stream_channel termine normalement (receive? → nil) quand le flux réussit" do
+  it "stream_channel ends normally (receive? → nil) when the stream succeeds" do
     channel = StreamScriptedModel.new.stream_channel(
       [LangChain::Core::HumanMessage.new("x")] of LangChain::Core::Message)
     received = [] of String
     while chunk = channel.receive?
       received << chunk.content
     end
-    received.should eq(["Bon", "jour", " !"])
+    received.should eq(["Hel", "lo", " !"])
     channel.as(LangChain::Core::ChunkChannel).error.should be_nil
   end
 
-  describe "streaming LCEL composé" do
-    it "repli universel : une émission unique par étape sans sémantique delta" do
+  describe "composed LCEL streaming" do
+    it "universal fallback: a single emission per stage without delta semantics" do
       template = LangChain::Core::PromptTemplate.from_template("Hi {n}")
       upcase = LangChain::Core::LambdaRunnable(LangChain::Core::PromptValue, String).new(&.to_string.upcase)
       chain = template | upcase
@@ -241,58 +241,58 @@ describe LangChain::Core::Runnable do
       received.should eq(["HI RAJ"])
     end
 
-    it "chaîne finissant par un modèle : repli documenté (AIMessage complète)" do
+    it "chain ending with a model: documented fallback (complete AIMessage)" do
       chain = LangChain::Core::PromptTemplate.from_template("{q}") | StreamScriptedModel.new
 
       received = [] of LangChain::Core::AIMessage
       chain.stream({"q" => "x"}) { |ai| received << ai }
       received.size.should eq(1)
-      received.first.content.should eq("Bonjour !")
+      received.first.content.should eq("Hello !")
     end
 
-    it "fast-path delta : (model | parser) livre les tokens au fil de l'eau" do
+    it "delta fast-path: (model | parser) delivers tokens as they flow" do
       chain = StreamScriptedModel.new | LangChain::Core::StringOutputParser.new
 
       received = [] of String
       chain.stream(LangChain::Core::StringPromptValue.new("q")) { |chunk| received << chunk }
-      received.should eq(["Bon", "jour", " !"])
+      received.should eq(["Hel", "lo", " !"])
     end
 
-    it "fast-path delta : (prompt | model | parser) relaie à travers le chain amont" do
-      prompt = LangChain::Core::PromptTemplate.from_template("Résume : {texte}")
+    it "delta fast-path: (prompt | model | parser) relays through the upstream chain" do
+      prompt = LangChain::Core::PromptTemplate.from_template("Summarize: {text}")
       chain = prompt | StreamScriptedModel.new | LangChain::Core::StringOutputParser.new
 
       received = [] of String
-      chain.stream({"texte" => "article"}) { |chunk| received << chunk }
-      received.should eq(["Bon", "jour", " !"]) # deltas préservés malgré le maillon prompt
+      chain.stream({"text" => "article"}) { |chunk| received << chunk }
+      received.should eq(["Hel", "lo", " !"]) # deltas preserved despite the prompt link
     end
 
-    it "chaîne non-AIMessage comme producteur : repli silencieux (une émission)" do
-      # (prompt | upcase) | un parser ne peut pas exister (types incompatibles),
-      # mais (model | upcase) | trailing... → on vérifie le repli du fast-path :
-      # upcase (lambda) ne consomme pas de canal → fallback interleave.
+    it "non-AIMessage chain as producer: silent fallback (single emission)" do
+      # (prompt | upcase) | a parser cannot exist (incompatible types),
+      # but (model | upcase) | trailing... → check the fast-path fallback:
+      # upcase (lambda) does not consume a channel → interleave fallback.
       chain = StreamScriptedModel.new | LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
 
       received = [] of String
       chain.stream(LangChain::Core::StringPromptValue.new("q")) { |chunk| received << chunk }
-      received.should eq(["BONJOUR !"]) # lambda sans consume_channel : une émission
+      received.should eq(["HELLO !"]) # lambda without consume_channel: single emission
     end
 
-    it "chaîne comme CONSOMMATEUR : agrège le flux puis streame sa suite" do
-      # (model | (upcase | size)) : la sous-chaîne consomme par agrégation,
-      # ses maillons internes se dégradent en émissions uniques.
+    it "chain as CONSUMER: aggregates the stream then streams its continuation" do
+      # (model | (upcase | size)): the sub-chain consumes by aggregation,
+      # its internal links degrade to single emissions.
       upcase = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
       size = LangChain::Core::LambdaRunnable(String, Int32).new(&.size)
       chain = StreamScriptedModel.new | (upcase | size)
 
       received = [] of Int32
       chain.stream(LangChain::Core::StringPromptValue.new("q")) { |n| received << n }
-      received.should eq(["BONJOUR !".size])
+      received.should eq(["HELLO !".size])
     end
 
-    it "chaîne CONSOMMATRICE : le message agrégé garde tool_calls et usage (comme invoke)" do
-      # Revue : consume_channel reconstruisait AIMessage.new(content) —
-      # tool_calls et usage perdus en stream, présents en invoke.
+    it "CONSUMING chain: the aggregated message keeps tool_calls and usage (like invoke)" do
+      # Review: consume_channel rebuilt AIMessage.new(content) —
+      # tool_calls and usage lost in stream, present in invoke.
       describe_msg = ->(m : LangChain::Core::AIMessage) {
         calls = m.tool_calls.try(&.map { |tc| "#{tc.id}:#{tc.function.name}#{tc.function.arguments}" })
         "#{calls.try(&.join(","))}|#{m.usage.try(&.total_tokens)}"
@@ -303,12 +303,12 @@ describe LangChain::Core::Runnable do
 
       streamed = [] of Array(String)
       chain.stream(LangChain::Core::StringPromptValue.new("q")) { |s| streamed << s }
-      expected = [%(call_1:meteo{"ville":"Paris"}|7)]
+      expected = [%(call_1:weather{"city":"Paris"}|7)]
       streamed.should eq([expected])
       chain.invoke(LangChain::Core::StringPromptValue.new("q")).should eq(expected)
     end
 
-    it "stream_channel émet un fragment terminal portant usage" do
+    it "stream_channel emits a terminal fragment carrying usage" do
       channel = ToolStreamModel.new.stream_channel([LangChain::Core::HumanMessage.new("q")] of LangChain::Core::Message)
       chunks = [] of LangChain::Core::AIMessageChunk
       while chunk = channel.receive?
@@ -319,9 +319,9 @@ describe LangChain::Core::Runnable do
       chunks.reduce { |a, b| a + b }.to_message.tool_calls.not_nil!.size.should eq(1)
     end
 
-    it "repli : un maillon aval reçoit la valeur COMPLÈTE, une seule fois" do
-      # Revue : après un StringOutputParser (deltas), le maillon aval
-      # s'exécutait une fois PAR TOKEN (`| size` → [3, 4, 2]).
+    it "fallback: a downstream link receives the COMPLETE value, exactly once" do
+      # Review: after a StringOutputParser (deltas), the downstream link
+      # ran once PER TOKEN (`| size` → [3, 4, 2]).
       calls = 0
       size = LangChain::Core::LambdaRunnable(String, Int32).new do |text|
         calls += 1
@@ -332,14 +332,14 @@ describe LangChain::Core::Runnable do
 
       received = [] of Int32
       chain.stream(prompt) { |n| received << n }
-      received.should eq(["Bonjour !".size])
+      received.should eq(["Hello !".size])
       calls.should eq(1)
       chain.invoke(prompt).should eq(received.first)
     end
 
-    it "interrompre un stream par exception libère la fiber productrice" do
-      # Revue : le canal n'était jamais fermé — producteur bloqué à vie en
-      # émission (avec, pour un vrai modèle, une connexion HTTP du pool).
+    it "interrupting a stream via exception frees the producer fiber" do
+      # Review: the channel was never closed — producer blocked forever
+      # emitting (with, for a real model, an HTTP connection from the pool).
       model = LongStreamModel.new
       chain = model | LangChain::Core::StringOutputParser.new
 
@@ -349,13 +349,13 @@ describe LangChain::Core::Runnable do
       select
       when model.finished.receive
       when timeout(2.seconds)
-        fail "fiber productrice toujours bloquée après l'interruption"
+        fail "producer fiber still blocked after interruption"
       end
     end
 
-    it "chaîne HOMOGÈNE (String → String) : se streame (plus de récursion d'inlining)" do
-      # Revue : `lambda(String, String) | lambda(String, String)` — `stream`
-      # ne compilait pas (« recursive block expansion »).
+    it "HOMOGENEOUS (String → String) chain: streams (no more inlining recursion)" do
+      # Review: `lambda(String, String) | lambda(String, String)` — `stream`
+      # did not compile ("recursive block expansion").
       up = LangChain::Core::LambdaRunnable(String, String).new(&.upcase)
       bang = LangChain::Core::LambdaRunnable(String, String).new { |text| text + "!" }
 
@@ -367,38 +367,38 @@ describe LangChain::Core::Runnable do
       ((up | bang) | (bang | up)).invoke("d").should eq("D!!")
     end
 
-    it "dispatch correct entre maillons de même signature (parser puis lambda)" do
-      # Bug compilateur contourné (cf. Chain) : après `model | parser`, une
-      # `model | lambda(AIMessage, String)` dispatchait la lambda comme le
-      # parser — invoke rendait "Bonjour !" au lieu de "BONJOUR !".
+    it "correct dispatch between links of the same signature (parser then lambda)" do
+      # Compiler bug worked around (see Chain): after `model | parser`, a
+      # `model | lambda(AIMessage, String)` dispatched the lambda as the
+      # parser — invoke returned "Hello !" instead of "HELLO !".
       parsed = StreamScriptedModel.new | LangChain::Core::StringOutputParser.new
       shouted = StreamScriptedModel.new | LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
       prompt = LangChain::Core::StringPromptValue.new("q")
 
-      parsed.invoke(prompt).should eq("Bonjour !")
-      shouted.invoke(prompt).should eq("BONJOUR !")
+      parsed.invoke(prompt).should eq("Hello !")
+      shouted.invoke(prompt).should eq("HELLO !")
       received = [] of String
       shouted.stream(prompt) { |chunk| received << chunk }
       parsed.stream(prompt) { |chunk| received << chunk }
-      received.should eq(["BONJOUR !", "Bon", "jour", " !"])
+      received.should eq(["HELLO !", "Hel", "lo", " !"])
     end
 
-    describe "propagation des erreurs du flux" do
-      # Revue : l'échec du producteur était avalé dans la fiber — le
-      # consommateur voyait une fin de flux normale (0 chunk, aucune exception).
+    describe "stream error propagation" do
+      # Review: producer failure was swallowed in the fiber — the
+      # consumer saw a normal stream end (0 chunks, no exception).
 
-      it "(prompt | model | StringOutputParser) relance l'erreur d'origine après les deltas émis" do
+      it "(prompt | model | StringOutputParser) re-raises the original error after emitted deltas" do
         prompt = LangChain::Core::PromptTemplate.from_template("{q}")
-        chain = prompt | FailingStreamModel.new(deltas: ["Bon", "jour"]) | LangChain::Core::StringOutputParser.new
+        chain = prompt | FailingStreamModel.new(deltas: ["Hel", "lo"]) | LangChain::Core::StringOutputParser.new
 
         received = [] of String
-        expect_raises(LangChain::Errors::AuthenticationError, /clé invalide/) do
+        expect_raises(LangChain::Errors::AuthenticationError, /invalid key/) do
           chain.stream({"q" => "x"}) { |chunk| received << chunk }
         end
-        received.should eq(["Bon", "jour"]) # les deltas déjà livrés restent valides
+        received.should eq(["Hel", "lo"]) # already-delivered deltas remain valid
       end
 
-      it "(model | JsonOutputParser) relance l'erreur d'API, pas une OutputParserError trompeuse" do
+      it "(model | JsonOutputParser) re-raises the API error, not a misleading OutputParserError" do
         chain = FailingStreamModel.new | LangChain::Core::JsonOutputParser(Hash(String, Int32)).new
 
         expect_raises(LangChain::Errors::AuthenticationError) do
@@ -406,7 +406,7 @@ describe LangChain::Core::Runnable do
         end
       end
 
-      it "chaîne consommatrice (model | (lambda | lambda)) relance aussi l'erreur" do
+      it "consuming chain (model | (lambda | lambda)) also re-raises the error" do
         upcase = LangChain::Core::LambdaRunnable(LangChain::Core::AIMessage, String).new(&.content.upcase)
         size = LangChain::Core::LambdaRunnable(String, Int32).new(&.size)
         chain = FailingStreamModel.new(deltas: ["x"]) | (upcase | size)
@@ -415,7 +415,7 @@ describe LangChain::Core::Runnable do
         expect_raises(LangChain::Errors::AuthenticationError) do
           chain.stream(LangChain::Core::StringPromptValue.new("q")) { |n| received << n }
         end
-        received.should be_empty # agrégat partiel jamais émis comme résultat
+        received.should be_empty # partial aggregate never emitted as a result
       end
     end
   end

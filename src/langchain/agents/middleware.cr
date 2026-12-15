@@ -1,12 +1,12 @@
 module LangChain::Agents
-  # Système d'interception d'un agent pour le traçage, les gardes, les métriques
-  # ou les limitations de sécurité.
+  # Agent interception system for tracing, guards, metrics
+  # or security limits.
   abstract class AgentMiddleware
-    # Invoqué avant chaque appel au modèle de langage.
+    # Invoked before each call to the language model.
     def before_step(state : AgentState) : Nil
     end
 
-    # Invoqué après la réponse du modèle de langage pour l'étape courante.
+    # Invoked after the language model's response for the current step.
     def after_step(state : AgentState, step_message : Core::Message) : Nil
     end
   end

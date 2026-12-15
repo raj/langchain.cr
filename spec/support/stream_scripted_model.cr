@@ -1,6 +1,6 @@
-# Modèle scripté streemant des deltas (specs du streaming LCEL composé).
+# Scripted model streaming deltas (composed LCEL streaming specs).
 class StreamScriptedModel < LangChain::Core::BaseChatModel
-  property deltas = ["Bon", "jour", " !"]
+  property deltas = ["Hel", "lo", " !"]
 
   def invoke(input : LangChain::Core::PromptValue,
              config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
@@ -19,21 +19,21 @@ class StreamScriptedModel < LangChain::Core::BaseChatModel
   end
 end
 
-# Modèle dont le flux échoue APRÈS quelques deltas (erreur d'API en cours
-# de streaming) — specs de la propagation d'erreur du protocole delta.
+# Model whose stream fails AFTER a few deltas (API error mid-stream)
+# — specs for delta protocol error propagation.
 class FailingStreamModel < LangChain::Core::BaseChatModel
   def initialize(@deltas : Array(String) = [] of String)
   end
 
   def invoke(input : LangChain::Core::PromptValue,
              config : LangChain::Core::RunnableConfig? = nil) : LangChain::Core::AIMessage
-    raise LangChain::Errors::AuthenticationError.new(401, "clé invalide")
+    raise LangChain::Errors::AuthenticationError.new(401, "invalid key")
   end
 
   def stream(messages : Array(LangChain::Core::Message), config : LangChain::Core::RunnableConfig? = nil,
              &block : LangChain::Core::AIMessageChunk ->) : LangChain::Core::AIMessage
     @deltas.each { |delta| yield LangChain::Core::AIMessageChunk.new(delta) }
-    raise LangChain::Errors::AuthenticationError.new(401, "clé invalide")
+    raise LangChain::Errors::AuthenticationError.new(401, "invalid key")
   end
 
   def bind_tools(tools : Array(LangChain::Core::Tool),

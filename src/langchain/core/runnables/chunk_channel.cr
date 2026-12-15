@@ -1,38 +1,38 @@
 module LangChain::Core
-  # Canal de fragments `AIMessageChunk` PORTEUR D'ERREUR — transport du
-  # streaming (`BaseChatModel#stream_channel`, protocole delta de
+  # `AIMessageChunk` channel CARRYING AN ERROR — transport of
+  # streaming (`BaseChatModel#stream_channel`, delta protocol of
   # `Chain#stream`).
   #
-  # Un flux qui échoue dans la fiber productrice ne peut pas lever chez le
-  # consommateur (la relancer dans la fiber tuerait le process) : le
-  # producteur mémorise l'exception puis ferme le canal (`fail`). Le
-  # consommateur reçoit d'abord tous les fragments déjà émis, puis
-  # l'exception d'ORIGINE est relancée à la fin du flux, là où `receive?`
-  # aurait retourné `nil` — un échec n'est plus confondu avec une fin
-  # normale.
+  # A stream failing in the producer fiber cannot raise in the
+  # consumer (re-raising it in the fiber would kill the process): the
+  # producer remembers the exception then closes the channel (`fail`). The
+  # consumer first receives all chunks already emitted, then
+  # the ORIGINAL exception is re-raised at the end of the stream, where `receive?`
+  # would have returned `nil` — a failure is no longer confused with a
+  # normal end.
   #
-  # Sous-classe de `Channel(AIMessageChunk)` : les signatures publiques
-  # (`Channel(AIMessageChunk)`) et les boucles `while chunk = ch.receive?`
-  # restent inchangées.
+  # Subclass of `Channel(AIMessageChunk)`: the public signatures
+  # (`Channel(AIMessageChunk)`) and `while chunk = ch.receive?` loops
+  # remain unchanged.
   #
-  # NB : l'erreur n'est pas visible via `select` (actions internes du
-  # canal) — seulement via `receive` / `receive?`.
+  # NB: the error is not visible via `select` (internal channel
+  # actions) — only via `receive` / `receive?`.
   class ChunkChannel < Channel(AIMessageChunk)
     @error : Exception?
 
-    # Exception ayant interrompu le flux (`nil` si fin normale ou en cours).
+    # Exception that interrupted the stream (`nil` if normal end or in progress).
     def error : Exception?
       @error
     end
 
-    # Ferme le canal en mémorisant la cause de l'échec.
+    # Closes the channel while remembering the cause of the failure.
     def fail(ex : Exception) : Nil
       @error = ex
       close
     end
 
-    # Fragment suivant ; `nil` en fin de flux normale ; RELANCE l'exception
-    # du producteur si le flux a échoué.
+    # Next chunk; `nil` at a normal end of stream; RE-RAISES the producer's
+    # exception if the stream failed.
     def receive? : AIMessageChunk?
       chunk = super
       if chunk.nil? && (ex = @error)
@@ -41,8 +41,8 @@ module LangChain::Core
       chunk
     end
 
-    # Comme `Channel#receive`, mais relance l'erreur du producteur plutôt
-    # que `Channel::ClosedError`.
+    # Like `Channel#receive`, but re-raises the producer's error rather
+    # than `Channel::ClosedError`.
     def receive : AIMessageChunk
       receive? || raise ClosedError.new
     end

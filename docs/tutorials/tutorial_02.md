@@ -1,7 +1,7 @@
 # Tutorial 2 — Real-time token streaming
 
 > **Goal**: display tokens as they are generated, in two different ways.
-> **Reference file**: [`examples/02_streaming_chat.cr`](examples/02_streaming_chat.cr)
+> **Reference file**: [`examples/02_streaming_chat.cr`](../../examples/02_streaming_chat.cr)
 > **Prerequisites**: Tutorial 1. An `OPENAI_API_KEY` for live network calls.
 
 ```bash
@@ -66,11 +66,11 @@ not crash the process. Same guarantee for `(prompt | model | parser).stream`.
 ## 4. Expected output
 
 ```
-== 1. Block-based streaming (real-time iterator) ==
+== 1. Streaming via a block (real-time iterator) ==
 On the edge of a reef lived a proud crab, who one day found a pearl...
-Full response reassembled (312 bytes).
+Full reassembled response (312 bytes).
 
-== 2. Streaming via Crystal Channel (CSP producer/consumer) ==
+== 2. Streaming via a Crystal Channel (CSP producer / consumer) ==
 ...
 Channel closed.
 ```
@@ -94,7 +94,7 @@ Streaming also flows through `prompt | model | parser` chains —
 
 ```crystal
 chain = prompt | model | LangChain::Core::StringOutputParser.new
-chain.stream({"ville" => "Paris"}) { |token| print token }
+chain.stream({"city" => "Paris"}) { |token| print token }
 ```
 
 How it works:
@@ -116,4 +116,4 @@ How it works:
 - Combine with tutorial 5: an agent streaming its ReAct loop
   (`agent.run_stream`, see tutorial 5 §7).
 
-**Previous**: [Tutorial 1](tutorial_01_en.md) · **Next**: [Tutorial 3 — LCEL](tutorial_03_en.md)
+**Previous**: [Tutorial 1](tutorial_01.md) · **Next**: [Tutorial 3 — LCEL](tutorial_03.md)

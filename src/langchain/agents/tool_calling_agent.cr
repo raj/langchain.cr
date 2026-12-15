@@ -1,7 +1,7 @@
 module LangChain::Agents
-  # Agent autonome fondé sur le paradigme ReAct et le "Tool Calling".
-  # Résout des tâches complexes en alternant raisonnement et exécution d'outils
-  # jusqu'à l'obtention d'une réponse finale.
+  # Autonomous agent based on the ReAct paradigm and "Tool Calling".
+  # Solves complex tasks by alternating reasoning and tool execution
+  # until a final response is obtained.
   class ToolCallingAgent
     getter model : Core::BaseChatModel
     getter tools : Core::ToolRegistry
@@ -11,14 +11,14 @@ module LangChain::Agents
     getter tool_choice : Core::ToolChoice?
     getter? handle_tool_errors : Bool
 
-    # `handle_tool_errors` (défaut `true`, comme `ToolNode` de LangChain.py) :
-    # une erreur d'outil CORRIGIBLE PAR LE MODÈLE — `ToolExecutionError`
-    # (arguments invalides, échec de l'outil, résultat MCP `isError`) ou
-    # `ToolNotFoundError` (outil halluciné) — est renvoyée au modèle sous
-    # forme de `ToolMessage` au lieu d'interrompre l'exécution : il peut
-    # reformuler son appel au tour suivant. Les pannes d'infrastructure
-    # (`MCPError` de transport, timeouts, erreurs d'API) se propagent
-    # toujours. `false` restaure la propagation de toutes les erreurs.
+    # `handle_tool_errors` (default `true`, like LangChain.py's `ToolNode`):
+    # a tool error CORRECTABLE BY THE MODEL — `ToolExecutionError`
+    # (invalid arguments, tool failure, MCP `isError` result) or
+    # `ToolNotFoundError` (hallucinated tool) — is returned to the model as a
+    # `ToolMessage` instead of interrupting execution: it can
+    # reformulate its call on the next turn. Infrastructure failures
+    # (`MCPError` transport, timeouts, API errors) always propagate.
+    # `false` restores propagation of all errors.
     def initialize(
       @model : Core::BaseChatModel,
       @tools : Core::ToolRegistry,
@@ -30,47 +30,47 @@ module LangChain::Agents
     )
     end
 
-    # Exécute la boucle ReAct pour une consigne donnée.
+    # Runs the ReAct loop for a given instruction.
     #
-    # Les outils sont (re)liés au modèle à CHAQUE exécution : un outil
-    # enregistré dans le registre après la création de l'agent est bien
-    # exposé au modèle (sinon il serait exécutable mais invisible pour lui,
-    # source de `ToolNotFoundError` sur appel halluciné).
+    # Tools are (re)bound to the model on EVERY run: a tool
+    # registered in the registry after the agent is created is indeed
+    # exposed to the model (otherwise it would be executable but invisible to it,
+    # a source of `ToolNotFoundError` on a hallucinated call).
     #
-    # `tool_choice` (configuré au constructeur) contrôle la politique
-    # d'appel. Un choix CONTRAIGNANT — `ToolChoice.required` (le modèle doit
-    # agir) ou `ToolChoice.tool(n)` (outil précis forcé) — ne s'applique
-    # qu'au PREMIER tour : maintenu ensuite, il interdirait toute réponse
-    # finale et la boucle finirait toujours en `AgentMaxIterationsError`.
-    # Les tours suivants repassent en `auto` (le modèle décide), en
-    # conservant `disable_parallel_tool_use`. `auto` et `none` s'appliquent
-    # à tous les tours. NB : `ToolChoice.none` est incohérent avec un agent
-    # (boucle ReAct sans outils) — non interdit, mais sans intérêt.
+    # `tool_choice` (configured on the constructor) controls the calling
+    # policy. A BINDING choice — `ToolChoice.required` (the model must
+    # act) or `ToolChoice.tool(n)` (specific tool forced) — applies only
+    # to the FIRST turn: kept afterwards, it would forbid any final
+    # response and the loop would always end in `AgentMaxIterationsError`.
+    # Subsequent turns switch back to `auto` (the model decides), while
+    # keeping `disable_parallel_tool_use`. `auto` and `none` apply
+    # to all turns. NB: `ToolChoice.none` is inconsistent with an agent
+    # (ReAct loop without tools) — not forbidden, but pointless.
     #
-    # `config` est transmis à chaque appel du modèle (`timeout`, callbacks)
-    # et exposé aux middlewares via `AgentState#config`.
+    # `config` is passed to every model call (`timeout`, callbacks)
+    # and exposed to middlewares via `AgentState#config`.
     def run(user_prompt : String, system_prompt : String? = nil,
             config : Core::RunnableConfig? = nil) : Core::AIMessage
       execute(user_prompt, system_prompt, config, streaming: false) { |_| }
     end
 
-    # Streaming de la boucle ReAct : événements au fil de l'eau (cf. `AgentStreamEvent`).
+    # Streaming of the ReAct loop: incremental events (cf. `AgentStreamEvent`).
     #
-    # Émet les deltas de texte du modèle, les appels d'outils demandés, les
-    # résultats d'outils exécutés, puis l'`AIMessage` finale (`Final`). Une
-    # erreur d'outil renvoyée au modèle (`handle_tool_errors`) est émise
-    # comme `ToolResult` avec `tool_error? == true`. Les erreurs propagées
-    # (`AgentMaxIterationsError`, erreurs d'API, ...) le sont comme avec
-    # `run` — les événements déjà émis restent valides.
+    # Emits the model's text deltas, requested tool calls, executed
+    # tool results, then the final `AIMessage` (`Final`). A tool error
+    # returned to the model (`handle_tool_errors`) is emitted
+    # as a `ToolResult` with `tool_error? == true`. Propagated errors
+    # (`AgentMaxIterationsError`, API errors, ...) propagate as with
+    # `run` — events already emitted remain valid.
     def run_stream(user_prompt : String, system_prompt : String? = nil,
                    config : Core::RunnableConfig? = nil,
                    &on_event : AgentStreamEvent ->) : Core::AIMessage
       execute(user_prompt, system_prompt, config, streaming: true) { |event| on_event.call(event) }
     end
 
-    # Implémentation partagée de `run` / `run_stream` : même sémantique,
-    # seule la façon d'appeler le modèle diffère (`invoke` vs `stream` +
-    # émission d'événements via `on_event`).
+    # Shared implementation of `run` / `run_stream`: same semantics,
+    # only the way of calling the model differs (`invoke` vs `stream` +
+    # event emission via `on_event`).
     private def execute(user_prompt : String, system_prompt : String?,
                         config : Core::RunnableConfig?, streaming : Bool,
                         &on_event : AgentStreamEvent ->) : Core::AIMessage
@@ -80,17 +80,17 @@ module LangChain::Agents
       end
 
       tool_list = @tools.values
-      # Premier tour : choix configuré. Tours suivants : choix relâché
-      # (lié paresseusement, seulement si la boucle continue).
+      # First turn: configured choice. Subsequent turns: relaxed choice
+      # (lazily bound, only if the loop continues).
       model_with_tools = @model.bind_tools(tool_list, @tool_choice)
       relaxed_choice = follow_up_tool_choice(@tool_choice)
       rebind_after_first_turn = relaxed_choice != @tool_choice
       human = Core::HumanMessage.new(user_prompt)
 
-      # Mémoire : contexte des tours précédents. Le tour courant n'est
-      # enregistré qu'en cas de SUCCÈS — en cas d'échec (itérations
-      # épuisées, erreur d'outil), l'historique ne garde pas une question
-      # orpheline sans réponse.
+      # Memory: context from previous turns. The current turn is
+      # recorded only on SUCCESS — on failure (iterations
+      # exhausted, tool error), the history does not keep an unanswered
+      # orphaned question.
       if history = @history
         history.messages.each { |m| state.messages << m }
       end
@@ -100,7 +100,7 @@ module LangChain::Agents
         state.iteration += 1
         if state.iteration > state.max_iterations
           raise Errors::AgentMaxIterationsError.new(
-            "Nombre d'itérations maximum atteint (#{state.max_iterations})"
+            "Maximum number of iterations reached (#{state.max_iterations})"
           )
         end
 
@@ -110,8 +110,8 @@ module LangChain::Agents
 
         @middlewares.each(&.before_step(state))
 
-        # Appel LLM avec transmission de l'historique complet. En streaming,
-        # `stream` yield les deltas puis retourne l'AIMessage agrégée.
+        # LLM call with the full history passed through. In streaming mode,
+        # `stream` yields the deltas then returns the aggregated AIMessage.
         ai_message = if streaming
                        model_with_tools.stream(state.messages, config) do |chunk|
                          unless chunk.content.empty?
@@ -125,18 +125,18 @@ module LangChain::Agents
 
         @middlewares.each(&.after_step(state, ai_message))
 
-        # Si l'IA n'appelle pas d'outils, la réponse finale est prête
+        # If the AI calls no tools, the final response is ready
         unless ai_message.has_tool_calls?
           if history = @history
-            # UN appel : `FileChatHistory` écrit la paire en une réécriture
-            # atomique — jamais une question persistée sans sa réponse.
+            # ONE call: `FileChatHistory` writes the pair in a single atomic
+            # rewrite — never a question persisted without its response.
             history.add_messages([human, ai_message] of Core::Message)
           end
           on_event.call(AgentStreamEvent.final(ai_message))
           return ai_message
         end
 
-        # Exécution de chaque outil demandé par le modèle
+        # Execution of each tool requested by the model
         ai_message.tool_calls.not_nil!.each do |tc|
           on_event.call(AgentStreamEvent.tool_call_requested(tc))
           tool_result, failed = run_tool(tc)
@@ -152,9 +152,9 @@ module LangChain::Agents
       end
     end
 
-    # Exécute un appel d'outil. Retourne `{résultat, échec?}` : en mode
-    # `handle_tool_errors`, une erreur corrigible devient un résultat
-    # textuel renvoyé au modèle (cf. `initialize`).
+    # Executes a tool call. Returns `{result, failed?}`: in
+    # `handle_tool_errors` mode, a correctable error becomes a text
+    # result returned to the model (cf. `initialize`).
     private def run_tool(tool_call : Core::ToolCall) : Tuple(String, Bool)
       {@tools.execute(tool_call.function.name, tool_call.function.arguments), false}
     rescue ex : Errors::ToolExecutionError | Errors::ToolNotFoundError
@@ -162,19 +162,19 @@ module LangChain::Agents
       {tool_error_message(tool_call, ex), true}
     end
 
-    # Feedback d'erreur destiné au modèle : cause exacte + outils
-    # disponibles si l'outil demandé n'existe pas.
+    # Error feedback intended for the model: exact cause + available
+    # tools if the requested tool does not exist.
     private def tool_error_message(tool_call : Core::ToolCall, ex : Exception) : String
-      message = "Erreur lors de l'appel de l'outil '#{tool_call.function.name}' : #{ex.message}"
+      message = "Error calling tool '#{tool_call.function.name}': #{ex.message}"
       if ex.is_a?(Errors::ToolNotFoundError)
-        message += ". Outils disponibles : #{@tools.tools.keys.join(", ")}"
+        message += ". Available tools: #{@tools.tools.keys.join(", ")}"
       end
-      message + ". Corrigez l'appel et réessayez, ou répondez sans cet outil."
+      message + ". Fix the call and try again, or respond without this tool."
     end
 
-    # Politique d'appel des tours suivant le premier : un choix
-    # contraignant (`required`, outil forcé) est relâché en `auto`
-    # (en conservant `disable_parallel_tool_use`) ; les autres sont gardés.
+    # Calling policy for turns after the first: a binding choice
+    # (`required`, forced tool) is relaxed to `auto`
+    # (keeping `disable_parallel_tool_use`); others are kept.
     private def follow_up_tool_choice(choice : Core::ToolChoice?) : Core::ToolChoice?
       return choice unless choice && (choice.required? || choice.tool?)
       choice.disable_parallel_tool_use ? Core::ToolChoice.auto(disable_parallel_tool_use: true) : nil

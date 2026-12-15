@@ -1,6 +1,6 @@
 module LangChain::Core
-  # Base des output parsers : consomme un `AIMessage` (fin de chaîne LCEL
-  # `prompt | model | parser`) et extrait une valeur typée via `parse`.
+  # Base of output parsers: consumes an `AIMessage` (end of the LCEL chain
+  # `prompt | model | parser`) and extracts a typed value via `parse`.
   abstract class BaseOutputParser(T)
     include Runnable(AIMessage, T)
 
@@ -8,35 +8,35 @@ module LangChain::Core
       parse(input.content)
     end
 
-    # Parse le texte brut de la réponse du modèle.
+    # Parses the raw text of the model response.
     abstract def parse(text : String) : T
 
-    # Les parsers consomment les flux de fragments du protocole delta
+    # Parsers consume streams of chunks from the delta protocol
     # (cf. `Runnable#chunk_consumer?`).
     def chunk_consumer? : Bool
       true
     end
 
-    # Consommateur du protocole delta de `Chain#stream` : parse un FLUX de
-    # fragments du modèle au fil de l'eau.
+    # Consumer of the delta protocol of `Chain#stream`: parses a STREAM of
+    # model chunks as they arrive.
     #
-    # Défaut (JSON et parsers typés) : agrège les fragments puis UNE
-    # émission finale (un JSON partiel ne se parse pas). Les erreurs de
-    # parsing sont normalisées par `parse` (`OutputParserError`) ; un flux
-    # interrompu (canal fermé prématurément) livre un agrégat partiel —
-    # les deltas déjà émis chez le consommateur restent valides.
+    # Default (JSON and typed parsers): aggregates the chunks then ONE
+    # final emission (a partial JSON cannot be parsed). Parsing errors
+    # are normalized by `parse` (`OutputParserError`); an interrupted
+    # stream (channel closed prematurely) delivers a partial aggregate —
+    # deltas already emitted to the consumer remain valid.
     def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
                      sink : Proc(T, Nil)) : Nil
       aggregated = begin
         drain(channel)
       ensure
-        channel.close # interruption : libère le producteur
+        channel.close # interruption: releases the producer
       end
       sink.call(parse(aggregated.content))
     end
 
-    # Agrège un canal de fragments en un AIMessageChunk fusionné
-    # (concaténation du contenu — cf. `AIMessageChunk#+`).
+    # Aggregates a channel of chunks into a merged AIMessageChunk
+    # (concatenation of the content — cf. `AIMessageChunk#+`).
     private def drain(channel : Channel(AIMessageChunk)) : AIMessageChunk
       full = channel.receive?
       return AIMessageChunk.new("") unless full

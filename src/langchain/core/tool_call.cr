@@ -1,7 +1,7 @@
 module LangChain::Core
-  # Appel d'outil demandé par le modèle (format OpenAI « function calling »).
-  # `arguments` est une chaîne JSON brute, à désérialiser vers un struct
-  # `JSON::Serializable` côté outil.
+  # Tool call requested by the model (OpenAI "function calling" format).
+  # `arguments` is a raw JSON string, to be deserialized into a
+  # `JSON::Serializable` struct on the tool side.
   struct ToolCall
     include JSON::Serializable
 
@@ -21,7 +21,7 @@ module LangChain::Core
     def initialize(@id : String, @function : FunctionCall, @type : String = "function")
     end
 
-    # Constructeur ergonomique : `ToolCall.new(id: "call_1", name: "weather", arguments: %({}))`
+    # Convenience constructor: `ToolCall.new(id: "call_1", name: "weather", arguments: %({}))`
     def initialize(id : String, name : String, arguments : String)
       @id = id
       @function = FunctionCall.new(name, arguments)
@@ -36,9 +36,9 @@ module LangChain::Core
     end
   end
 
-  # Fragment d'appel d'outil reçu en streaming : `id` et `name` n'arrivent
-  # que sur le premier fragment, `arguments_delta` se concatène fragment
-  # après fragment (fusion par index côté provider, cf. §2.5 du plan).
+  # Fragment of a tool call received while streaming: `id` and `name` only arrive
+  # on the first fragment, `arguments_delta` is concatenated fragment
+  # after fragment (merged by index on the provider side, cf. §2.5 of the plan).
   struct ToolCallChunk
     getter index : Int32
     getter id : String?

@@ -1,5 +1,5 @@
 module LangChain::MCP
-  # Définition d'un outil tel qu'exposé par un serveur MCP.
+  # Definition of a tool as exposed by an MCP server.
   struct ToolDefinition
     include JSON::Serializable
 
@@ -13,7 +13,7 @@ module LangChain::MCP
     end
   end
 
-  # Requête JSON-RPC 2.0.
+  # JSON-RPC 2.0 request.
   struct JSONRPCRequest
     include JSON::Serializable
 
@@ -26,7 +26,7 @@ module LangChain::MCP
     end
   end
 
-  # Notification JSON-RPC 2.0 (sans id — aucune réponse attendue).
+  # JSON-RPC 2.0 notification (no id — no response expected).
   struct JSONRPCNotification
     include JSON::Serializable
 
@@ -37,7 +37,7 @@ module LangChain::MCP
     end
   end
 
-  # Erreur JSON-RPC 2.0.
+  # JSON-RPC 2.0 error.
   struct JSONRPCError
     include JSON::Serializable
 
@@ -49,7 +49,7 @@ module LangChain::MCP
     end
   end
 
-  # Réponse JSON-RPC 2.0.
+  # JSON-RPC 2.0 response.
   struct JSONRPCResponse
     include JSON::Serializable
 

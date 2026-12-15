@@ -1,16 +1,16 @@
 module LangChain::Providers
-  # Modèle Anthropic (API Messages : `POST /v1/messages`).
+  # Anthropic model (Messages API: `POST /v1/messages`).
   #
-  # Différences notables avec l'API OpenAI, gérées par cet adaptateur :
-  # - le message système est un champ `system` dédié, pas un message ;
-  # - le contenu est une liste de blocs (`text`, `tool_use`, `tool_result`) ;
-  # - les arguments d'outils sont des objets JSON (pas des chaînes) ;
-  # - `max_tokens` est requis ;
-  # - en streaming, les deltas d'outils arrivent en `input_json_delta`.
+  # Notable differences from the OpenAI API, handled by this adapter:
+  # - the system message is a dedicated `system` field, not a message;
+  # - content is a list of blocks (`text`, `tool_use`, `tool_result`);
+  # - tool arguments are JSON objects (not strings);
+  # - `max_tokens` is required;
+  # - when streaming, tool deltas arrive as `input_json_delta`.
   class AnthropicChatModel < Core::BaseChatModel
-    # Sorties structurées (`output_config.format`) : exige cette version
-    # d'API (la constante historique 2023-06-01 ne la connaît pas).
-    # Propriété surchargeable — un gateway privé peut pinner l'ancienne.
+    # Structured outputs (`output_config.format`): requires this API
+    # version (the historical 2023-06-01 constant does not know it).
+    # Overridable property — a private gateway may pin the old one.
     property api_version : String
 
     DEFAULT_API_VERSION = "2026-10-21"
@@ -23,15 +23,15 @@ module LangChain::Providers
     property bound_tools : Array(Core::Tool)?
     property tool_choice : Core::ToolChoice?
 
-    # Contrainte de sortie : `JsonSchema` uniquement (via `output_config`).
-    # `JsonObject` n'a pas d'équivalent Anthropic → ArgumentError au moment
-    # de la configuration (setter validé, y compris via with_response_format).
+    # Output constraint: `JsonSchema` only (via `output_config`).
+    # `JsonObject` has no Anthropic equivalent → ArgumentError at setup
+    # time (validated setter, including via with_response_format).
     property response_format : Core::ResponseFormat?
 
     def response_format=(format : Core::ResponseFormat?)
       if format.try(&.json_object?)
         raise ArgumentError.new(
-          "L'API Anthropic n'a pas de JSON mode générique : utilisez ResponseFormat.json_schema"
+          "The Anthropic API has no generic JSON mode: use ResponseFormat.json_schema"
         )
       end
       @response_format = format
@@ -39,7 +39,7 @@ module LangChain::Providers
 
     getter base_url : String
     getter pool : ClientPool
-    # Revue : cf. OpenAICompatibleChatModel — getter seul.
+    # Review: see OpenAICompatibleChatModel — getter only.
     getter max_retries : Int32
 
     def initialize(
@@ -59,12 +59,12 @@ module LangChain::Providers
         max_retries: @max_retries, timeout: @timeout)
     end
 
-    # Retourne une copie liée aux outils donnés (le modèle d'origine est inchangé).
-    # Normalisation : cf. OpenAICompatibleChatModel#bind_tools.
+    # Returns a copy bound to the given tools (the original model is unchanged).
+    # Normalization: see OpenAICompatibleChatModel#bind_tools.
     #
-    # `tool_choice` contrôle la politique d'appel (cf. `Core::ToolChoice`) ;
-    # `ToolChoice.none` → `{"type":"none"}`, outils conservés (requis dès
-    # que la conversation contient des blocs tool_use / tool_result).
+    # `tool_choice` controls the calling policy (see `Core::ToolChoice`);
+    # `ToolChoice.none` → `{"type":"none"}`, tools kept (required as soon as
+    # the conversation contains tool_use / tool_result blocks).
     def bind_tools(tools : Array(Core::Tool), tool_choice : Core::ToolChoice? = nil) : Core::BaseChatModel
       clone_model = self.dup
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
@@ -72,15 +72,15 @@ module LangChain::Providers
       clone_model
     end
 
-    # Contrainte de sortie : `JsonSchema` (toujours strictifié — l'API
-    # exige `additionalProperties: false` et `required` complet).
+    # Output constraint: `JsonSchema` (always strictified — the API
+    # requires `additionalProperties: false` and complete `required`).
     def with_response_format(format : Core::ResponseFormat) : Core::BaseChatModel
       clone_model = self.dup
-      clone_model.response_format = format # setter validé (json_object → ArgumentError)
+      clone_model.response_format = format # validated setter (json_object → ArgumentError)
       clone_model
     end
 
-    # --- Contrat LCEL ---
+    # --- LCEL contract ---
 
     def invoke(input : Core::PromptValue, config : Core::RunnableConfig? = nil) : Core::AIMessage
       system, messages = convert_messages(input.to_messages)
@@ -92,12 +92,12 @@ module LangChain::Providers
       raise Errors::AuthenticationError.new(ex.status_code, "#{ex.message}#{auth_hint}")
     end
 
-    # --- Streaming : text_delta + input_json_delta (fusion par index) ---
+    # --- Streaming: text_delta + input_json_delta (merged by index) ---
 
-    # Événements d'erreur (`{"type":"error"}`, p.ex. `overloaded_error`)
-    # levés en erreur typée — jamais de réponse tronquée présentée comme un
-    # succès. `usage` : `input_tokens` de `message_start` + `output_tokens`
-    # (cumulés) du dernier `message_delta`.
+    # Error events (`{"type":"error"}`, e.g. `overloaded_error`)
+    # raised as a typed error — never present a truncated response as a
+    # success. `usage`: `input_tokens` from `message_start` + `output_tokens`
+    # (accumulated) from the last `message_delta`.
     def stream(messages : Array(Core::Message), config : Core::RunnableConfig? = nil,
                &block : Core::AIMessageChunk ->) : Core::AIMessage
       system, conversation = convert_messages(messages)
@@ -114,7 +114,7 @@ module LangChain::Providers
           case event["type"]?.try(&.as_s?)
           when "error"
             StreamErrors.raise_if_error!(event)
-            raise Errors::APIError.new(500, "Erreur en cours de flux : #{event_json}")
+            raise Errors::APIError.new(500, "Error during stream: #{event_json}")
           when "message_start"
             if tokens = event["message"]?.try(&.["usage"]?).try(&.["input_tokens"]?).try(&.as_i?)
               input_tokens = tokens
@@ -173,13 +173,13 @@ module LangChain::Providers
       raise Errors::AuthenticationError.new(ex.status_code, "#{ex.message}#{auth_hint}")
     end
 
-    # --- Conversion des messages ---
+    # --- Message conversion ---
 
-    # Sépare le message système (champ dédié) et convertit le reste en blocs
-    # Anthropic. Les `ToolMessage` deviennent des blocs `tool_result` dans un
-    # message `user` (contrainte de l'API) ; les tool_result CONSÉCUTIFS —
-    # appels d'outils parallèles — sont regroupés dans un SEUL message user,
-    # comme le recommande l'API Anthropic.
+    # Separates the system message (dedicated field) and converts the rest into
+    # Anthropic blocks. `ToolMessage`s become `tool_result` blocks in a
+    # `user` message (API constraint); CONSECUTIVE tool_results —
+    # parallel tool calls — are grouped into a SINGLE user message,
+    # as recommended by the Anthropic API.
     private def convert_messages(messages : Array(Core::Message)) : Tuple(String?, Array(JSON::Any))
       system_parts = [] of String
       conversation = [] of JSON::Any
@@ -197,10 +197,10 @@ module LangChain::Providers
         when Core::HumanMessage
           conversation << message_entry("user", [text_block(message.content)])
         when Core::AIMessage
-          # Réponse vide (ni texte ni outil — Claude peut finir un tour sans
-          # contenu) : un bloc texte vide est rejeté (400 « text content
-          # blocks must be non-empty »). Le message est omis ; l'API
-          # fusionne les tours consécutifs de même rôle.
+          # Empty response (neither text nor tool — Claude may finish a turn without
+          # content): an empty text block is rejected (400 "text content
+          # blocks must be non-empty"). The message is omitted; the API
+          # merges consecutive turns of the same role.
           blocks = assistant_blocks(message)
           conversation << message_entry("assistant", blocks) unless blocks.empty?
         end
@@ -210,8 +210,8 @@ module LangChain::Providers
       {system, conversation}
     end
 
-    # Vide le tampon de tool_result dans UN message user (aucun message
-    # user parasite entre deux résultats d'outils consécutifs).
+    # Flushes the tool_result buffer into ONE user message (no stray
+    # user message between two consecutive tool results).
     private def flush_tool_results!(conversation : Array(JSON::Any), pending : Array(JSON::Any)) : Nil
       return if pending.empty?
       conversation << message_entry("user", pending.dup)
@@ -248,8 +248,8 @@ module LangChain::Providers
       input = begin
         JSON.parse(args.empty? ? "{}" : args)
       rescue ex : JSON::ParseException
-        # Arguments invalides émis par le modèle : objet vide plutôt
-        # qu'exception (le modèle les reformulera au tour suivant).
+        # Invalid arguments emitted by the model: empty object rather than
+        # an exception (the model will rephrase them on the next turn).
         JSON.parse("{}")
       end
       JSON::Any.new({
@@ -260,8 +260,8 @@ module LangChain::Providers
       })
     end
 
-    # `is_error: true` (champ API) pour un outil en échec : le modèle sait
-    # que `content` est une erreur à corriger, pas un résultat.
+    # `is_error: true` (API field) for a failed tool: the model knows
+    # that `content` is an error to correct, not a result.
     private def tool_result_block(message : Core::ToolMessage) : JSON::Any
       block = {
         "type"        => JSON::Any.new("tool_result"),
@@ -293,26 +293,26 @@ module LangChain::Providers
         payload["stop_sequences"] = JSON::Any.new(stop_sequences.map { |s| JSON::Any.new(s) })
       end
       if (tools = @bound_tools) && !tools.empty?
-        # `tools` est TOUJOURS émis, y compris pour `ToolChoice.none`
-        # (`{"type":"none"}`) : l'API exige leur définition dès que la
-        # conversation contient des blocs `tool_use` / `tool_result`.
+        # `tools` is ALWAYS emitted, including for `ToolChoice.none`
+        # (`{"type":"none"}`): the API requires their definition as soon as the
+        # conversation contains `tool_use` / `tool_result` blocks.
         payload["tools"] = JSON::Any.new(tools.map { |t| anthropic_tool_schema(t) })
         if choice = @tool_choice
           payload["tool_choice"] = anthropic_tool_choice(choice, tools)
         end
       elsif (choice = @tool_choice) && !choice.none?
         raise ArgumentError.new(
-          "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
+          "tool_choice requires bound tools: pass them to bind_tools(tools, tool_choice)")
       end
       if format = @response_format
         case format.kind
         in .text?
-          # pas de contrainte
+          # no constraint
         in .json_object?
-          # Non atteint : le setter `response_format=` lève déjà à la
-          # configuration (aucun équivalent Anthropic).
+          # Unreachable: the `response_format=` setter already raises at
+          # setup time (no Anthropic equivalent).
           raise ArgumentError.new(
-            "L'API Anthropic n'a pas de JSON mode générique : utilisez ResponseFormat.json_schema")
+            "The Anthropic API has no generic JSON mode: use ResponseFormat.json_schema")
         in .json_schema?
           schema = Core::JsonSchemaStrictifier.strictify(format.schema.not_nil!)
           payload["output_config"] = JSON::Any.new({
@@ -326,10 +326,10 @@ module LangChain::Providers
       payload
     end
 
-    # Format Anthropic : auto / any / tool, avec le champ optionnel
-    # `disable_parallel_tool_use` (au plus un appel par tour). Valide au
-    # passage qu'un outil forcé est bien lié (l'API répondrait sinon par
-    # un 400 peu lisible).
+    # Anthropic format: auto / any / tool, with the optional
+    # `disable_parallel_tool_use` field (at most one call per turn). Validates
+    # in passing that a forced tool is indeed bound (the API would otherwise respond with
+    # an unreadable 400).
     private def anthropic_tool_choice(choice : Core::ToolChoice, tools : Array(Core::Tool)) : JSON::Any
       hash = Hash(String, JSON::Any).new
       case choice.kind
@@ -341,7 +341,7 @@ module LangChain::Providers
         name = choice.tool_name.not_nil!
         unless tools.any? { |tool| tool.name == name }
           raise ArgumentError.new(
-            "tool_choice force l'outil '#{name}' mais il n'est pas lié (bind_tools)")
+            "tool_choice forces tool '#{name}' but it is not bound (bind_tools)")
         end
         hash["type"] = JSON::Any.new("tool")
         hash["name"] = JSON::Any.new(name)
@@ -354,11 +354,11 @@ module LangChain::Providers
       JSON::Any.new(hash)
     end
 
-    # Convertit le schéma OpenAI (`{type, function: {name, description, parameters}}`)
-    # vers le format Anthropic (`{name, description, input_schema}`). En mode
-    # strict : drapeau `strict: true` AU NIVEAU DE L'OUTIL (exigence
-    # anthropic-version 2026-10-21) et schéma en forme « à omission »
-    # (required partiel, sans unions — forme des exemples officiels).
+    # Converts the OpenAI schema (`{type, function: {name, description, parameters}}`)
+    # to the Anthropic format (`{name, description, input_schema}`). In
+    # strict mode: `strict: true` flag AT THE TOOL LEVEL (requirement
+    # anthropic-version 2026-10-21) and schema in "omission" form
+    # (partial required, no unions — form of the official examples).
     private def anthropic_tool_schema(tool : Core::Tool) : JSON::Any
       hash = {
         "name"        => JSON::Any.new(tool.name),
@@ -381,30 +381,30 @@ module LangChain::Providers
       headers
     end
 
-    # Un 401 avec une clé VIDE est presque toujours ANTHROPIC_API_KEY
-    # oubliée — enrichir le message évite la confusion avec une clé révoquée.
+    # A 401 with an EMPTY key is almost always a forgotten ANTHROPIC_API_KEY
+    # — enriching the message avoids confusion with a revoked key.
     private def auth_hint : String
       if @api_key.empty?
-        " — aucune clé d'API fournie : définissez ANTHROPIC_API_KEY ou passez api_key: à l'initialisation"
+        " — no API key provided: set ANTHROPIC_API_KEY or pass api_key: at initialization"
       else
         ""
       end
     end
 
-    # --- Parsing des réponses ---
+    # --- Response parsing ---
 
-    # Défensif : un statut 2xx ne garantit pas un corps Anthropic valide
-    # (proxys, passerelles, ...) — structure inattendue normalisée en
-    # `Errors::MalformedResponseError` plutôt qu'en `KeyError` brut.
+    # Defensive: a 2xx status does not guarantee a valid Anthropic body
+    # (proxies, gateways, ...) — unexpected structure normalized to
+    # `Errors::MalformedResponseError` rather than a raw `KeyError`.
     private def parse_response(body : String) : Core::AIMessage
       begin
         data = JSON.parse(body)
       rescue ex : JSON::ParseException
-        raise Errors::MalformedResponseError.new("Corps de réponse non JSON", body)
+        raise Errors::MalformedResponseError.new("Response body is not JSON", body)
       end
       content_blocks = data["content"]?.try(&.as_a?)
       unless content_blocks
-        raise Errors::MalformedResponseError.new("Réponse sans tableau content", body)
+        raise Errors::MalformedResponseError.new("Response without a content array", body)
       end
       text_parts = [] of String
       tool_calls = [] of Core::ToolCall
@@ -416,7 +416,7 @@ module LangChain::Providers
           id = block["id"]?.try(&.as_s?)
           name = block["name"]?.try(&.as_s?)
           unless id && name
-            raise Errors::MalformedResponseError.new("bloc tool_use sans id ou name", body)
+            raise Errors::MalformedResponseError.new("tool_use block without id or name", body)
           end
           tool_calls << Core::ToolCall.new(
             id: id,

@@ -1,20 +1,20 @@
 module LangChain::Core
-  # Template de prompt avec variables `{nom_variable}`.
+  # Prompt template with `{variable_name}` variables.
   #
-  # Accolades littérales : `{{` et `}}` (comme les f-strings de LangChain.py)
-  # — `"Réponds en JSON : {{\"ville\": \"{ville}\"}}"` produit
-  # `Réponds en JSON : {"ville": "Paris"}` et n'a que `ville` pour variable.
+  # Literal braces: `{{` and `}}` (like LangChain.py f-strings)
+  # — `"Answer in JSON: {{\"city\": \"{city}\"}}"` produces
+  # `Answer in JSON: {"city": "Paris"}` and has only `city` as a variable.
   #
-  # Le contrat LCEL expose `PromptValue` en sortie (et non `StringPromptValue`)
-  # pour que `template | model` compile — les générics Crystal étant invariants
-  # (cf. implementation.md §2.2/§2.3). Le retour covariant `StringPromptValue`
-  # de `invoke` reste autorisé.
+  # The LCEL contract exposes `PromptValue` as output (not `StringPromptValue`)
+  # so that `template | model` compiles — Crystal generics being invariant
+  # (cf. implementation.md §2.2/§2.3). The covariant `StringPromptValue` return
+  # of `invoke` remains allowed.
   class PromptTemplate
     include Runnable(Hash(String, String), PromptValue)
 
     VAR_PATTERN = /\{([a-zA-Z0-9_]+)\}/
-    # Une passe unique reconnaît, de gauche à droite : `{{`, `}}` (échappements)
-    # ou `{var}` — `{{var}}` est donc le texte littéral `{var}`.
+    # A single pass recognizes, from left to right: `{{`, `}}` (escapes)
+    # or `{var}` — `{{var}}` is therefore the literal text `{var}`.
     TOKEN_PATTERN = /\{\{|\}\}|\{([a-zA-Z0-9_]+)\}/
 
     getter template : String
@@ -28,9 +28,9 @@ module LangChain::Core
       new(template)
     end
 
-    # Substitution en PASSE UNIQUE : une valeur contenant `{autre_var}` n'est
-    # pas re-substituée (anti-injection), et la forme bloc neutralise
-    # l'interprétation des séquences `\1`.
+    # Substitution in a SINGLE PASS: a value containing `{other_var}` is
+    # not re-substituted (anti-injection), and the block form neutralizes
+    # the interpretation of `\1` sequences.
     def format(values : Hash(String, String)) : String
       validate_inputs!(values)
       @template.gsub(TOKEN_PATTERN) do |token|

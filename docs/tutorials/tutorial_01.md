@@ -1,7 +1,7 @@
 # Tutorial 1 — Simple chat with a language model
 
 > **Goal**: send a conversation to an LLM and get its answer back.
-> **Reference file**: [`examples/01_simple_chat.cr`](examples/01_simple_chat.cr)
+> **Reference file**: [`examples/01_simple_chat.cr`](../../examples/01_simple_chat.cr)
 > **Prerequisites**: Crystal ≥ 1.18. An `OPENAI_API_KEY` for live network calls (otherwise a demo mode is displayed).
 
 ```bash
@@ -48,7 +48,7 @@ under the `max_completion_tokens` key OpenAI expects; compatible endpoints
 
 ```crystal
 messages = [
-  LangChain::Core::SystemMessage.new("You are a concise and precise assistant."),
+  LangChain::Core::SystemMessage.new("You are a concise and accurate assistant."),
   LangChain::Core::HumanMessage.new("Explain the philosophy of the Crystal language in 2 sentences."),
 ] of LangChain::Core::Message
 ```
@@ -62,10 +62,14 @@ messages = [
 
 ```crystal
 response = model.invoke(messages)
+puts "\nModel response:"
 puts response.content
 
 if usage = response.usage
-  puts "Total: #{usage.total_tokens} tokens"
+  puts "\nToken usage:"
+  puts "  Prompt     : #{usage.prompt_tokens}"
+  puts "  Completion : #{usage.completion_tokens}"
+  puts "  Total      : #{usage.total_tokens}"
 end
 ```
 
@@ -78,7 +82,7 @@ end
 ## 3. Expected output
 
 ```
-== Direct invocations with gpt-4o-mini ==
+== Direct calls with gpt-4o-mini ==
 
 Model response:
 Crystal aims to offer Ruby's readability with the performance of a compiled
@@ -96,4 +100,4 @@ Token usage:
 - **No key yet**: the example's demo mode prints the configuration without any network call.
 - **Errors**: `Errors::AuthenticationError` (401), `Errors::RateLimitError` (429 after retries), `Errors::APIError` (other statuses) — all inherit from `Errors::Error`.
 
-**Next**: [Tutorial 2 — streaming](tutorial_02_en.md)
+**Next**: [Tutorial 2 — streaming](tutorial_02.md)

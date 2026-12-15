@@ -1,13 +1,13 @@
 module LangChain::RAG
-  # Utilitaires mathématiques vectoriels (similarité cosinus, normes, produits scalaires).
+  # Vector math utilities (cosine similarity, norms, dot products).
   module MathUtils
-    # Calcule la similarité cosinus entre deux vecteurs à virgule flottante.
-    # Retourne une valeur dans l'intervalle [-1.0, 1.0] (1.0 pour des vecteurs colinéaires de même sens,
-    # 0.0 pour des vecteurs orthogonaux).
+    # Computes the cosine similarity between two floating-point vectors.
+    # Returns a value in the interval [-1.0, 1.0] (1.0 for collinear vectors in the same direction,
+    # 0.0 for orthogonal vectors).
     def self.cosine_similarity(vec_a : Array(Float64), vec_b : Array(Float64)) : Float64
       if vec_a.size != vec_b.size
         raise ArgumentError.new(
-          "Les vecteurs doivent avoir la même dimension (#{vec_a.size} != #{vec_b.size})"
+          "Vectors must have the same dimension (#{vec_a.size} != #{vec_b.size})"
         )
       end
       return 0.0 if vec_a.empty?

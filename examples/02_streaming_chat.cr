@@ -1,31 +1,31 @@
 require "../src/langchain"
 
-# Exemple 2 : Streaming de tokens en temps réel via bloc (SSE) et canaux CSP.
-# Nécessite OPENAI_API_KEY pour l'exécution réseau réelle.
+# Example 2: Real-time token streaming via a block (SSE) and CSP channels.
+# Requires OPENAI_API_KEY for a real network call.
 
 api_key = ENV["OPENAI_API_KEY"]? || "demo_key"
 model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: api_key)
 
 messages = [
-  LangChain::Core::HumanMessage.new("Raconte une fable très courte sur un crabe et une perle."),
+  LangChain::Core::HumanMessage.new("Tell a very short fable about a crab and a pearl."),
 ] of LangChain::Core::Message
 
 if ENV["OPENAI_API_KEY"]?
-  puts "== 1. Streaming via bloc (itérateur temps réel) =="
+  puts "== 1. Streaming via a block (real-time iterator) =="
   full_response = model.stream(messages) do |chunk|
     print chunk.content
     STDOUT.flush
   end
-  puts "\n\nRéponse complète reconstituée (#{full_response.content.size} octets)."
+  puts "\n\nFull reassembled response (#{full_response.content.size} bytes)."
 
-  puts "\n== 2. Streaming via Channel Crystal (CSP producteur / consommateur) =="
+  puts "\n== 2. Streaming via a Crystal Channel (CSP producer / consumer) =="
   channel = model.stream_channel(messages)
   while chunk = channel.receive?
     print chunk.content
     STDOUT.flush
   end
-  puts "\nCanal clos."
+  puts "\nChannel closed."
 else
-  puts "[Mode démo sans clé API] Streaming configuré pour #{model.model}."
-  puts "Définissez OPENAI_API_KEY pour voir les tokens s'afficher en direct."
+  puts "[Demo mode without an API key] Streaming configured for #{model.model}."
+  puts "Set OPENAI_API_KEY to see tokens stream live."
 end

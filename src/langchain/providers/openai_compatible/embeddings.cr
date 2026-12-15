@@ -1,9 +1,9 @@
 module LangChain::Providers
-  # Modèle d'embeddings pour tout endpoint compatible OpenAI (`POST {base_url}/embeddings`).
-  # Couvre OpenAI, Ollama `/v1`, vLLM, et d'autres fournisseurs compatibles.
+  # Embeddings model for any endpoint compatible with OpenAI (`POST {base_url}/embeddings`).
+  # Covers OpenAI, Ollama `/v1`, vLLM, and other compatible providers.
   class OpenAICompatibleEmbeddings < RAG::BaseEmbeddings
-    # Les APIs limitent le nombre d'inputs par requête (OpenAI : 2048) —
-    # `embed_documents` découpe automatiquement en lots de `batch_size`.
+    # APIs limit the number of inputs per request (OpenAI: 2048) —
+    # `embed_documents` automatically splits into batches of `batch_size`.
     DEFAULT_BATCH_SIZE = 128
 
     property model : String
@@ -12,7 +12,7 @@ module LangChain::Providers
 
     getter base_url : String
     getter client : OpenAICompatible::Client
-    # Revue : cf. OpenAICompatibleChatModel — getter seul.
+    # Review: see OpenAICompatibleChatModel — getter only.
     getter max_retries : Int32
 
     def initialize(
@@ -56,30 +56,30 @@ module LangChain::Providers
       parse_embeddings(response.body, batch.size)
     end
 
-    # Défensif (cf. `OpenAICompatibleChatModel#parse_chat_response`) : toute
-    # structure inattendue → `Errors::MalformedResponseError`. Les
-    # composantes entières (`0`, `1`) sont acceptées comme flottants.
+    # Defensive (see `OpenAICompatibleChatModel#parse_chat_response`): any
+    # unexpected structure → `Errors::MalformedResponseError`. Integer
+    # components (`0`, `1`) are accepted as floats.
     private def parse_embeddings(body : String, expected : Int32) : Array(Array(Float64))
       json = begin
         JSON.parse(body)
       rescue JSON::ParseException
-        raise Errors::MalformedResponseError.new("Corps de réponse non JSON", body)
+        raise Errors::MalformedResponseError.new("Response body is not JSON", body)
       end
       items = json["data"]?.try(&.as_a?) ||
-              raise Errors::MalformedResponseError.new("Réponse sans tableau data", body)
+              raise Errors::MalformedResponseError.new("Response without a data array", body)
       vectors = items.map_with_index do |item, position|
         index = item["index"]?.try(&.as_i?) || position
         raw = item["embedding"]?.try(&.as_a?) ||
-              raise Errors::MalformedResponseError.new("Élément sans embedding", body)
+              raise Errors::MalformedResponseError.new("Item without embedding", body)
         vector = raw.map do |value|
           value.as_f? || value.as_i64?.try(&.to_f64) ||
-            raise Errors::MalformedResponseError.new("Composante d'embedding non numérique", body)
+            raise Errors::MalformedResponseError.new("Non-numeric embedding component", body)
         end
         {index, vector}
       end
       if vectors.size != expected
         raise Errors::MalformedResponseError.new(
-          "#{vectors.size} embedding(s) reçu(s) pour #{expected} texte(s)", body)
+          "#{vectors.size} embedding(s) received for #{expected} text(s)", body)
       end
       vectors.sort_by(&.[0]).map(&.[1])
     end

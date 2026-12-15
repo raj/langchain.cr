@@ -1,4 +1,4 @@
-# Modèle d'embeddings factice et déterministe pour les specs RAG.
+# Fake, deterministic embeddings model for the RAG specs.
 class FakeEmbeddings < LangChain::RAG::BaseEmbeddings
   getter mapping : Hash(String, Array(Float64))
 
@@ -14,7 +14,7 @@ class FakeEmbeddings < LangChain::RAG::BaseEmbeddings
       return vec
     end
 
-    # Vectorisation déterministe : projection 3D basée sur la longueur et le hash
+    # Deterministic vectorization: 3D projection based on length and hash
     len = text.size.to_f64
     h = (text.hash & 0xFF).to_f64
     norm = Math.sqrt(len*len + h*h + 1.0)

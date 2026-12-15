@@ -1,22 +1,22 @@
 # langchain.cr 🦜️🔗
 
-Implémentation idiomatique, typée et ultra-performante de **LangChain** en langage [Crystal](https://crystal-lang.org).
+Idiomatic, strongly typed, and ultra-performant implementation of **LangChain** in the [Crystal](https://crystal-lang.org) language.
 
-`langchain.cr` permet de construire des applications alimentées par des LLMs, des pipelines LCEL composables, du RAG haute performance et des agents autonomes avec appel d'outils (*Tool Calling*).
+`langchain.cr` lets you build applications powered by LLMs, composable LCEL pipelines, high-performance RAG, and autonomous agents with tool calling.
 
-Consultez le plan d'architecture général dans [migration.md](migration.md) et le blueprint technique détaillé dans [implementation.md](implementation.md).
+See the overall architecture plan in [migration.md](migration.md) and the detailed technical blueprint in [implementation.md](implementation.md).
 
-## Points Clés
+## Key Points
 
-- **Concurrence native par Fibers & Channels (CSP)** : pas de schisme `async/await` ou `invoke`/`ainvoke`. Le code est lisible et synchrone en apparence, tout en étant 100% non-bloquant sous le capot.
-- **Sérialisation Zero-Overhead** : propulsé par `JSON::Serializable` natif au compilateur (aucune dépendance lourde type Pydantic).
-- **Pipelines LCEL Typés à la Compilation** : chaînage avec l'opérateur pipe `|` (`prompt | model | parser`) validé statiquement par le compilateur via `Runnable(Input, Output)`.
-- **Streaming SSE fluide** : consommation ligne à ligne par blocs ou channels via `HTTP::Client`.
-- **Génération déclarative d'outils** : macros pour produire les schémas JSON Schema compatibles OpenAI/Anthropic sans métaprogrammation complexe au runtime.
+- **Native concurrency with Fibers & Channels (CSP)**: no `async/await` or `invoke`/`ainvoke` split. The code reads as synchronous while being 100% non-blocking under the hood.
+- **Zero-overhead serialization**: powered by the compiler-native `JSON::Serializable` (no heavyweight dependency like Pydantic).
+- **Compile-time typed LCEL pipelines**: chaining with the pipe operator `|` (`prompt | model | parser`) statically validated by the compiler via `Runnable(Input, Output)`.
+- **Smooth SSE streaming**: line-by-line consumption, in chunks or via channels, via `HTTP::Client`.
+- **Declarative tool generation**: macros to produce JSON Schema schemas compatible with OpenAI/Anthropic without complex runtime metaprogramming.
 
 ## Installation
 
-1. Ajoutez la dépendance dans votre `shard.yml` :
+1. Add the dependency to your `shard.yml`:
 
    ```yaml
    dependencies:
@@ -24,61 +24,61 @@ Consultez le plan d'architecture général dans [migration.md](migration.md) et 
        github: rajdeenoo/langchain.cr
    ```
 
-2. Installez les shards :
+2. Install the shards:
 
    ```bash
    shards install
    ```
 
-## Tutoriels / Tutorials
+## Tutorials
 
-Parcourez le shard pas à pas — chaque tutoriel s'appuie sur un exemple exécutable de `examples/` :
+Browse the shard step by step — each tutorial builds on a runnable example from `examples/`:
 
-| # | Sujet | Français | English |
-|---|---|---|---|
-| 1 | Dialogue simple / Simple chat | [tutorial_01_fr.md](tutorial_01_fr.md) | [tutorial_01_en.md](tutorial_01_en.md) |
-| 2 | Streaming temps réel / Real-time streaming | [tutorial_02_fr.md](tutorial_02_fr.md) | [tutorial_02_en.md](tutorial_02_en.md) |
-| 3 | Chaînes LCEL typées / Typed LCEL chains | [tutorial_03_fr.md](tutorial_03_fr.md) | [tutorial_03_en.md](tutorial_03_en.md) |
-| 4 | Extraction structurée / Structured output | [tutorial_04_fr.md](tutorial_04_fr.md) | [tutorial_04_en.md](tutorial_04_en.md) |
-| 5 | Agent ReAct & outils / ReAct agent & tools | [tutorial_05_fr.md](tutorial_05_fr.md) | [tutorial_05_en.md](tutorial_05_en.md) |
-| 6 | Ollama local / Local Ollama | [tutorial_06_fr.md](tutorial_06_fr.md) | [tutorial_06_en.md](tutorial_06_en.md) |
-| 7 | Pipeline RAG / RAG pipeline | [tutorial_07_fr.md](tutorial_07_fr.md) | [tutorial_07_en.md](tutorial_07_en.md) |
-| 8 | Outils MCP / MCP tools | [tutorial_08_fr.md](tutorial_08_fr.md) | [tutorial_08_en.md](tutorial_08_en.md) |
+| # | Title |
+|---|---|
+| 1 | [Simple chat](docs/tutorials/tutorial_01.md) |
+| 2 | [Real-time streaming](docs/tutorials/tutorial_02.md) |
+| 3 | [Typed LCEL chains](docs/tutorials/tutorial_03.md) |
+| 4 | [Structured output](docs/tutorials/tutorial_04.md) |
+| 5 | [ReAct agent & tools](docs/tutorials/tutorial_05.md) |
+| 6 | [Local Ollama](docs/tutorials/tutorial_06.md) |
+| 7 | [RAG pipeline](docs/tutorials/tutorial_07.md) |
+| 8 | [MCP tools](docs/tutorials/tutorial_08.md) |
 
-## Démarrage rapide
+## Quick Start
 
-### 1. Chaîne LCEL Typée
+### 1. Typed LCEL Chain
 
 ```crystal
 require "langchain"
 
-prompt = LangChain::Core::PromptTemplate.from_template("Traduis en anglais : {texte}")
+prompt = LangChain::Core::PromptTemplate.from_template("Translate into English: {text}")
 model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini")
 parser = LangChain::Core::StringOutputParser.new
 
 chain = prompt | model | parser
-puts chain.invoke({"texte" => "Bonjour le monde"})
+puts chain.invoke({"text" => "Hello world"})
 ```
 
-### 2. Recherche Documentaire RAG In-Memory
+### 2. In-Memory RAG Document Retrieval
 
 ```crystal
 require "langchain"
 
 docs = [
-  LangChain::Core::Document.new("Crystal offre des performances C avec une syntaxe Ruby."),
-  LangChain::Core::Document.new("LangChain permet de composer des chaînes et des agents."),
+  LangChain::Core::Document.new("Crystal offers C-like performance with Ruby-inspired syntax."),
+  LangChain::Core::Document.new("LangChain lets you compose chains and agents."),
 ]
 
 embeddings = LangChain::Providers::OpenAIEmbeddings.new
 store = LangChain::RAG::InMemoryVectorStore.from_documents(docs, embeddings)
 retriever = store.as_retriever(k: 1)
 
-top_docs = retriever.invoke("syntaxe de Crystal")
+top_docs = retriever.invoke("Crystal syntax")
 puts top_docs.first.page_content
 ```
 
-### 3. Agent Autonome ReAct (Tool Calling)
+### 3. Autonomous ReAct Agent (Tool Calling)
 
 ```crystal
 require "langchain"
@@ -91,9 +91,9 @@ end
 
 class SearchTool < LangChain::Core::TypedTool(SearchArgs)
   def name : String; "search"; end
-  def description : String; "Recherche sur le web"; end
+  def description : String; "Search the web"; end
   def execute(args : SearchArgs) : String
-    "Résultat pour \#{args.query} : Crystal 1.18 est disponible."
+    "Result for \#{args.query}: Crystal 1.18 is available."
   end
 end
 
@@ -106,39 +106,39 @@ agent = LangChain::Agents::ToolCallingAgent.new(
   history: LangChain::Memory::WindowBufferMemory.new(k: 5)
 )
 
-reponse = agent.run("Quelle est la dernière version de Crystal ?")
-puts reponse.content
+response = agent.run("What is the latest version of Crystal?")
+puts response.content
 ```
 
-## Exemples & Benchmarks
+## Examples & Benchmarks
 
-- **Exemples exécutables** : découvrez les 8 exemples prêts à l'emploi dans [`examples/`](examples/).
-- **Benchmarks chiffrés** : mesures de débit, latence et overhead publiées dans [`benchmarks/README.md`](benchmarks/README.md).
+- **Runnable examples**: explore the 9 ready-to-use examples in [`examples/`](examples/).
+- **Measured benchmarks**: throughput, latency, and overhead measurements published in [`benchmarks/README.md`](benchmarks/README.md).
 
-## Feuille de Route
+## Roadmap
 
-Le projet suit la feuille de route détaillée dans [implementation.md](implementation.md) :
-- [x] Initialisation du Shard & Spécifications architecturales
-- [x] Phase 0 : Cœur & Contrats Typés (`Messages`, `Prompts`, `Runnable`, `Parsers`) — *44 specs*
-- [x] Phase 1 : Modèles & Fournisseurs (`OpenAI`, `Ollama`, `Anthropic`, `ClientPool`, SSE) — *69 specs*
-- [x] Phase 2 : Outils & Structured Output (`TypedTool`, `WithJsonSchema`, `ToolRegistry`) — *84 specs*
-- [x] Phase 3 : RAG & Découpage Documentaire (`Splitters`, `Embeddings`, `InMemoryVectorStore`) — *109 specs*
-- [x] Phase 4 : Agents Autonomes & Orchestration (`ToolCallingAgent`, boucle ReAct, Middlewares, MCP) — *123 specs*
-- [x] Phase 5 : Documentation, Exemples (8 exemples) & Benchmarks chiffrés
-- [x] `tool_choice` : politique d'appel d'outils (`auto`/`none`/`required`/outil forcé, `disable_parallel_tool_use`) sur OpenAI-compatible, Anthropic et les agents
-- [x] `response_format` : JSON mode & sorties structurées natives (OpenAI `json_object`/`json_schema`, Anthropic `output_config`) + mode natif de `StructuredOutputRunnable`
-- [x] outils stricts : drapeau `strict?` (constrained decoding — `function.strict` OpenAI, `tools[].strict` Anthropic), schémas adaptés par fournisseur (unions null / omission)
-- [x] streaming LCEL composé : `chain.stream` — fast-path delta (`chunk_producer?`/`chunk_consumer?` par canal), repli dégradé universel, deltas `StringOutputParser`
-- [x] streaming de la boucle ReAct : `agent.run_stream` + `AgentStreamEvent` (deltas, tool calls, résultats, final)
-- [x] retry auto-réparateur : `StructuredOutputRunnable(model, repair_attempts:)` réinjecte réponse fautive + erreur de parsing au modèle
-- [x] callbacks/tracing LCEL : `RunnableEvent` (Start/End/Error) + `CallbackHandler`/`Tracer`, arbre de spans par stade dans `Chain#invoke`
-- [x] filtres metadata RAG : `MetadataFilter` (ET d'égalité), pré-filtrage avant embedding, `as_retriever(k:, filter:)`
-- [x] persistance d'historique : `FileChatHistory` (JSON atomique, fenêtre optionnelle « fichier complet / vue fenêtrée », `PersistenceError`)
-- [x] `MessagesPlaceholder` (historique dans un `ChatPromptTemplate`, `with_history`) et accolades littérales `{{ }}` dans les gabarits
-- [x] robustesse : erreurs de streaming propagées au consommateur (`ChunkChannel`) et levées sur événement `error` SSE, erreurs d'outils renvoyées au modèle (`handle_tool_errors`, `ToolMessage#status`), `RunnableConfig` propagée au streaming et aux agents, `usage` en streaming
-- [x] schémas fidèles à `JSON::Serializable` (`key:`, `ignore`), `items` des tableaux, enums ; splitters à séparateurs conservés (`keep_separator`)
-- [x] client MCP : lecteur unique (resynchronisation après timeout), réponse aux requêtes serveur (`ping`), pagination `nextCursor`
+The project follows the detailed roadmap in [implementation.md](implementation.md):
+- [x] Shard initialization & architectural specifications
+- [x] Phase 0: Core & Typed Contracts (`Messages`, `Prompts`, `Runnable`, `Parsers`) — *44 specs*
+- [x] Phase 1: Models & Providers (`OpenAI`, `Ollama`, `Anthropic`, `ClientPool`, SSE) — *69 specs*
+- [x] Phase 2: Tools & Structured Output (`TypedTool`, `WithJsonSchema`, `ToolRegistry`) — *84 specs*
+- [x] Phase 3: RAG & Document Splitting (`Splitters`, `Embeddings`, `InMemoryVectorStore`) — *109 specs*
+- [x] Phase 4: Autonomous Agents & Orchestration (`ToolCallingAgent`, ReAct loop, Middlewares, MCP) — *123 specs*
+- [x] Phase 5: Documentation, Examples (9 examples) & Measured Benchmarks
+- [x] `tool_choice`: tool-call policy (`auto`/`none`/`required`/forced tool, `disable_parallel_tool_use`) on OpenAI-compatible providers, Anthropic, and agents
+- [x] `response_format`: JSON mode & native structured outputs (OpenAI `json_object`/`json_schema`, Anthropic `output_config`) + native mode of `StructuredOutputRunnable`
+- [x] strict tools: `strict?` flag (constrained decoding — OpenAI `function.strict`, Anthropic `tools[].strict`), provider-adapted schemas (null unions / omission)
+- [x] composed LCEL streaming: `chain.stream` — delta fast-path (`chunk_producer?`/`chunk_consumer?` per channel), universal degraded fallback, `StringOutputParser` deltas
+- [x] ReAct loop streaming: `agent.run_stream` + `AgentStreamEvent` (deltas, tool calls, results, final)
+- [x] self-repairing retry: `StructuredOutputRunnable(model, repair_attempts:)` re-injects the faulty response + parsing error into the model
+- [x] LCEL callbacks/tracing: `RunnableEvent` (Start/End/Error) + `CallbackHandler`/`Tracer`, span tree per stage in `Chain#invoke`
+- [x] RAG metadata filters: `MetadataFilter` (equality AND), pre-filtering before embedding, `as_retriever(k:, filter:)`
+- [x] history persistence: `FileChatHistory` (atomic JSON, optional "full file / windowed view" window, `PersistenceError`)
+- [x] `MessagesPlaceholder` (history in a `ChatPromptTemplate`, `with_history`) and literal braces `{{ }}` in templates
+- [x] robustness: streaming errors propagated to the consumer (`ChunkChannel`) and raised on SSE `error` events, tool errors returned to the model (`handle_tool_errors`, `ToolMessage#status`), `RunnableConfig` propagated to streaming and agents, streaming `usage`
+- [x] `JSON::Serializable`-faithful schemas (`key:`, `ignore`), array `items`, enums; splitters with preserved separators (`keep_separator`)
+- [x] MCP client: single reader (resynchronization after timeout), responses to server requests (`ping`), `nextCursor` pagination
 
-## Licence
+## License
 
 MIT

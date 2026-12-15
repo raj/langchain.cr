@@ -1,15 +1,15 @@
 module LangChain::Core
-  # Valeur produite par un template de prompt et consommée par un modèle de
-  # langage. Type pivot du contrat LCEL : les templates exposent
-  # `Runnable(_, PromptValue)` et les modèles `Runnable(PromptValue, AIMessage)`
-  # (cf. implementation.md §2.2/§2.4 — les générics Crystal étant invariants,
-  # ce contrat abstrait est ce qui permet à `prompt | model` de compiler).
+  # Value produced by a prompt template and consumed by a language
+  # model. Pivot type of the LCEL contract: templates expose
+  # `Runnable(_, PromptValue)` and models expose `Runnable(PromptValue, AIMessage)`
+  # (cf. implementation.md §2.2/§2.4 — Crystal generics being invariant,
+  # this abstract contract is what allows `prompt | model` to compile).
   abstract struct PromptValue
     abstract def to_string : String
     abstract def to_messages : Array(Message)
   end
 
-  # Prompt textuel simple (issu d'un `PromptTemplate`).
+  # Simple textual prompt (from a `PromptTemplate`).
   struct StringPromptValue < PromptValue
     getter text : String
 
@@ -25,7 +25,7 @@ module LangChain::Core
     end
   end
 
-  # Prompt conversationnel (issu d'un `ChatPromptTemplate`).
+  # Conversational prompt (from a `ChatPromptTemplate`).
   struct ChatPromptValue < PromptValue
     getter messages : Array(Message)
 

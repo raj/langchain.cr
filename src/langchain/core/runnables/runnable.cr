@@ -1,8 +1,8 @@
 module LangChain::Core
-  # Contrat d'un maillon de chaîne LCEL, typé à la compilation.
+  # Contract of a link in an LCEL chain, typed at compile time.
   #
-  # L'opérateur pipe `|` compose deux runnables lorsque la sortie du premier
-  # correspond exactement à l'entrée du second (générics invariants) :
+  # The pipe operator `|` composes two runnables when the output of the first
+  # exactly matches the input of the second (invariant generics):
   #
   # ```
   # chain = prompt | model | parser
@@ -12,67 +12,67 @@ module LangChain::Core
 
     DEFAULT_BATCH_CONCURRENCY = 5
 
-    # Streaming LCEL : émet 0..n fragments DE TYPE Output (bloc) — les
-    # consommateurs doivent agréger eux-mêmes si nécessaire.
+    # LCEL streaming: emits 0..n chunks OF TYPE Output (block) — consumers
+    # must aggregate them themselves if necessary.
     #
-    # Repli universel — une émission unique avec le résultat complet :
-    # toute étape sans sémantique delta (prompts, lambdas, structured
-    # output...) se dégrade proprement, jamais d'échec.
+    # Universal fallback — a single emission with the complete result:
+    # any step without delta semantics (prompts, lambdas, structured
+    # output...) degrades cleanly, never fails.
     #
-    # ## Protocole delta (fragments `AIMessageChunk`)
-    # Seuls les MODÈLES produisent des deltas (≠ leur sortie `AIMessage`).
-    # La composition passe par trois méthodes à défauts cohérents —
-    # NB : `responds_to?` ne rétrécit pas un type module, d'où des
-    # prédicats à dispatch virtuel :
-    # - `chunk_producer?` — l'étape peut produire un flux de fragments
-    #   (modèles ; chaînes se terminant par un producteur, par récursion) ;
-    # - `chunk_consumer?` — l'étape peut consommer un flux de fragments
-    #   (parsers ; toute chaîne, par agrégation) ;
-    # - `stream_chunks_channel` / `consume_channel` — le flux lui-même.
-    # N'appeler ces deux dernières QUE si le prédicat correspondant est
-    # vrai (les corps à garde macro ne se matérialisent que pour les
-    # instantiations productrices).
+    # ## Delta protocol (chunks `AIMessageChunk`)
+    # Only MODELS produce deltas (≠ their `AIMessage` output).
+    # Composition goes through three methods with consistent defaults —
+    # NB: `responds_to?` does not narrow a module type, hence
+    # predicates with virtual dispatch:
+    # - `chunk_producer?` — the step can produce a stream of chunks
+    #   (models; chains ending in a producer, by recursion);
+    # - `chunk_consumer?` — the step can consume a stream of chunks
+    #   (parsers; any chain, by aggregation);
+    # - `stream_chunks_channel` / `consume_channel` — the stream itself.
+    # Only call the latter two if the corresponding predicate is
+    # true (bodies with a macro guard only materialize for
+    # producing instantiations).
     #
-    # ## Puits explicites (`stream_into` / `consume_into`)
-    # `stream` et `consume_channel` sont l'API publique, définies UNE fois
-    # ici : elles capturent le bloc et délèguent aux points d'extension
-    # `stream_into` / `consume_into`, qui reçoivent le bloc comme `Proc`
-    # ORDINAIRE (« puits »). Les implémentations surchargent ces derniers.
+    # ## Explicit sinks (`stream_into` / `consume_into`)
+    # `stream` and `consume_channel` are the public API, defined ONCE
+    # here: they capture the block and delegate to the extension points
+    # `stream_into` / `consume_into`, which receive the block as an ORDINARY
+    # `Proc` ("sink"). Implementations override the latter.
     #
-    # Pourquoi : une `Chain` peut contenir une chaîne de même signature.
-    # Avec des blocs à `yield` — toujours inlinés — une chaîne homogène
-    # (`lambda(String, String) | lambda(String, String)`) ne compilait pas
-    # (« recursive block expansion »). Un `Proc` passé en argument n'est
-    # pas inliné : la récursion se résout comme un appel ordinaire.
+    # Why: a `Chain` can contain a chain of the same signature.
+    # With `yield` blocks — always inlined — a homogeneous chain
+    # (`lambda(String, String) | lambda(String, String)`) did not compile
+    # ("recursive block expansion"). A `Proc` passed as an argument is
+    # not inlined: recursion resolves as an ordinary call.
     #
-    # Conséquence : le bloc de `stream` LCEL est capturé — `break` y est
-    # interdit (utilisez `next`, ou une exception pour interrompre).
-    # `BaseChatModel#stream(messages)` (hors LCEL) garde le `yield`.
+    # Consequence: the block of LCEL `stream` is captured — `break` is forbidden
+    # there (use `next`, or an exception to interrupt).
+    # `BaseChatModel#stream(messages)` (outside LCEL) keeps the `yield`.
     def stream(input : Input, config : RunnableConfig? = nil, &block : Output ->) : Nil
       stream_into(input, config, block)
     end
 
-    # Point d'extension de `stream` — défaut : UNE émission (`invoke`).
+    # Extension point of `stream` — default: ONE emission (`invoke`).
     def stream_into(input : Input, config : RunnableConfig?, sink : Proc(Output, Nil)) : Nil
       sink.call(invoke(input, config))
     end
 
-    # L'étape produit-elle un flux de fragments `AIMessageChunk` ?
+    # Does the step produce a stream of `AIMessageChunk` chunks?
     def chunk_producer? : Bool
       false
     end
 
-    # L'étape peut-elle consommer un flux de fragments `AIMessageChunk` ?
+    # Can the step consume a stream of `AIMessageChunk` chunks?
     def chunk_consumer? : Bool
       false
     end
 
-    # Protocole producteur — appelé seulement si `chunk_producer?`.
-    # Défaut : canal à une émission unique (vue `AIMessageChunk` du
-    # résultat complet). La garde macro ne matérialise ce corps QUE pour
-    # une sortie `AIMessage` — condition nécessaire pour fragmenter.
-    # Un échec d'`invoke` est transmis au consommateur (`ChunkChannel#fail`)
-    # au lieu de tuer la fiber.
+    # Producer protocol — called only if `chunk_producer?`.
+    # Default: single-emission channel (chunk view (`AIMessageChunk`) of the
+    # complete result). The macro guard only materializes this body for
+    # an `AIMessage` output — a necessary condition for chunking.
+    # An `invoke` failure is passed to the consumer (`ChunkChannel#fail`)
+    # instead of killing the fiber.
     def stream_chunks_channel(input : Input,
                               config : RunnableConfig? = nil) : Channel(AIMessageChunk)
       {% if Output == AIMessage %}
@@ -83,7 +83,7 @@ module LangChain::Core
             channel.send(AIMessageChunk.new(result.content))
             channel.close
           rescue Channel::ClosedError
-            # consommateur parti : rien à transmettre
+            # consumer gone: nothing to pass on
           rescue ex
             channel.fail(ex)
           end
@@ -91,33 +91,33 @@ module LangChain::Core
         channel
       {% else %}
         raise NotImplementedError.new(
-          "cette étape ne produit pas d'AIMessage — pas de fragments à relayer")
+          "this step does not produce an AIMessage — no chunks to relay")
       {% end %}
     end
 
-    # Protocole consommateur — appelé seulement si `chunk_consumer?`.
+    # Consumer protocol — called only if `chunk_consumer?`.
     def consume_channel(channel : Channel(AIMessageChunk),
                         config : RunnableConfig? = nil, &block : Output ->) : Nil
       consume_into(channel, config, block)
     end
 
-    # Point d'extension de `consume_channel`. Défaut : incohérence de
-    # protocole (les consommateurs réels — parsers, chaînes — surchargent).
+    # Extension point of `consume_channel`. Default: protocol
+    # inconsistency (real consumers — parsers, chains — override).
     def consume_into(channel : Channel(AIMessageChunk), config : RunnableConfig?,
                      sink : Proc(Output, Nil)) : Nil
       raise NotImplementedError.new(
-        "#{self.class} ne consomme pas de flux de fragments (chunk_consumer? == false)")
+        "#{self.class} does not consume a stream of chunks (chunk_consumer? == false)")
     end
 
-    # Exécution parallèle via les Fibers Crystal, à concurrence BORNÉE.
+    # Parallel execution via Crystal Fibers, with BOUNDED concurrency.
     #
-    # Politique d'erreurs : toutes les entrées sont exécutées ; si au moins une
-    # échoue, la première exception (par index croissant) est levée à l'issue.
+    # Error policy: all inputs are executed; if at least one
+    # fails, the first exception (by increasing index) is raised at the end.
     def batch(inputs : Enumerable(Input), config : RunnableConfig? = nil) : Array(Output)
       limit = config.try(&.max_concurrency) || DEFAULT_BATCH_CONCURRENCY
-      # Une borne < 1 n'accorderait aucun jeton : deadlock garanti.
+      # A bound < 1 would grant no token: guaranteed deadlock.
       if limit < 1
-        raise ArgumentError.new("max_concurrency doit être au moins égal à 1 (reçu : #{limit})")
+        raise ArgumentError.new("max_concurrency must be at least 1 (got: #{limit})")
       end
       permits = Channel(Nil).new(limit)
       limit.times { permits.send(nil) }
@@ -126,25 +126,25 @@ module LangChain::Core
       channel = Channel(Tuple(Int32, Output | Exception)).new
 
       items.each_with_index do |item, idx|
-        permits.receive # attend un jeton : la concurrence ne dépasse jamais `limit`
+        permits.receive # wait for a token: concurrency never exceeds `limit`
         spawn do
           value : Output | Exception = begin
             invoke(item, config)
           rescue ex : Exception
-            ex # propagée à l'appelant via le canal, sans tuer la fiber
+            ex # propagated to the caller via the channel, without killing the fiber
           end
-          # NB : libérer le jeton AVANT l'envoi du résultat. Sinon, dès que
-          # items.size > limit, le main bloque sur permits.receive pendant que
-          # la fiber bloque sur channel.send (canal non bufferisé) — attente
-          # circulaire (deadlock constaté par la spec `borne la concurrence`).
+          # NB: release the token BEFORE sending the result. Otherwise, as soon as
+          # items.size > limit, the main thread blocks on permits.receive while
+          # the fiber blocks on channel.send (unbuffered channel) — circular
+          # wait (deadlock observed by the `bounds concurrency` spec).
           permits.send(nil)
           channel.send({idx, value})
         end
       end
 
-      # Résultat enveloppé dans un Tuple : `nil` marque une case non
-      # remplie SANS se confondre avec un résultat `nil` légitime (sortie
-      # nilable).
+      # Result wrapped in a Tuple: `nil` marks an unfilled
+      # slot WITHOUT being confused with a legitimate `nil` result (nilable
+      # output).
       slots = Array(Tuple(Output | Exception)?).new(items.size, nil)
       items.size.times do
         idx, value = channel.receive
@@ -158,7 +158,7 @@ module LangChain::Core
       end
     end
 
-    # Surcharge de l'opérateur pipe `|`.
+    # Pipe operator `|` overload.
     def |(other : Runnable(Output, NextOutput)) forall NextOutput
       Chain(Input, Output, NextOutput).new(self, other)
     end

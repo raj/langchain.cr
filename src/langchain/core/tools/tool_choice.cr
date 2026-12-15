@@ -1,53 +1,53 @@
 module LangChain::Core
-  # Politique d'appel d'outils transmise au modèle (`bind_tools`).
+  # Tool calling policy passed to the model (`bind_tools`).
   #
-  # | Variante    | OpenAI                          | Anthropic               |
+  # | Variant     | OpenAI                          | Anthropic               |
   # |-------------|---------------------------------|-------------------------|
-  # | `Auto`      | `"auto"` (défaut des APIs)      | `{"type":"auto"}`       |
-  # | `None`      | `"none"`                        | `{"type":"none"}` (outils conservés) |
+  # | `Auto`      | `"auto"` (API default)          | `{"type":"auto"}`       |
+  # | `None`      | `"none"`                        | `{"type":"none"}` (tools kept) |
   # | `Required`  | `"required"`                    | `{"type":"any"}`        |
-  # | `Tool(name)`| fonction précise forcée         | `{"type":"tool","name"}`|
+  # | `Tool(name)`| specific function forced        | `{"type":"tool","name"}`|
   #
-  # Le flag `disable_parallel_tool_use` borne chaque tour à UN SEUL appel
-  # d'outil (OpenAI : `"parallel_tool_calls": false` top-level ; Anthropic :
-  # champ `disable_parallel_tool_use` dans l'objet `tool_choice`).
+  # The `disable_parallel_tool_use` flag bounds each turn to a SINGLE tool
+  # call (OpenAI: top-level `"parallel_tool_calls": false`; Anthropic:
+  # `disable_parallel_tool_use` field in the `tool_choice` object).
   #
   # ```
   # model.bind_tools(tools, ToolChoice.required)
   # model.bind_tools(tools, ToolChoice.tool("get_weather"))
-  # # au plus un appel d'outil par tour :
+  # # at most one tool call per turn:
   # model.bind_tools(tools, ToolChoice.auto(disable_parallel_tool_use: true))
   # ```
   #
-  # NB : `None` côté Anthropic n'a pas d'équivalent API — l'adaptateur
-  # n'envoie alors tout simplement pas les outils. Désactiver le parallélisme
-  # exige d'exprimer explicitement le choix (`.auto(...)` est l'orthographe
-  # « comportement par défaut + un seul appel »).
+  # NB: `None` on the Anthropic side has no API equivalent — the adapter
+  # simply does not send the tools. Disabling parallelism
+  # requires explicitly expressing the choice (`.auto(...)` is the spelling
+  # for "default behavior + a single call").
   struct ToolChoice
     enum Kind
-      Auto     # le modèle décide d'appeler ou non (défaut)
-      None     # appels d'outils interdits
-      Required # au moins un appel d'outil obligatoire
-      Tool     # un outil précis est forcé
+      Auto     # the model decides whether to call (default)
+      None     # tool calls forbidden
+      Required # at least one tool call required
+      Tool     # a specific tool is forced
     end
 
     getter kind : Kind
-    getter tool_name : String? # requis si `Kind::Tool`
+    getter tool_name : String? # required if `Kind::Tool`
     getter disable_parallel_tool_use : Bool
 
     def initialize(@kind : Kind, @tool_name : String? = nil,
                    disable_parallel_tool_use : Bool = false)
       if @kind.tool? && @tool_name.nil?
         raise ArgumentError.new(
-          "ToolChoice::Tool exige un nom d'outil (ToolChoice.tool(\"nom\"))"
+          "ToolChoice::Tool requires a tool name (ToolChoice.tool(\"name\"))"
         )
       end
       if @kind.tool? && (name = @tool_name) && name.empty?
-        raise ArgumentError.new("ToolChoice::Tool exige un nom d'outil non vide")
+        raise ArgumentError.new("ToolChoice::Tool requires a non-empty tool name")
       end
       if @kind.none? && disable_parallel_tool_use
         raise ArgumentError.new(
-          "ToolChoice::None interdit tout appel d'outil : disable_parallel_tool_use est contradictoire"
+          "ToolChoice::None forbids any tool call: disable_parallel_tool_use is contradictory"
         )
       end
       @disable_parallel_tool_use = disable_parallel_tool_use

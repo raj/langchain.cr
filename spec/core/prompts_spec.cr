@@ -1,48 +1,48 @@
 require "../spec_helper"
 
 describe LangChain::Core::PromptTemplate do
-  it "extrait les variables du template" do
-    t = LangChain::Core::PromptTemplate.from_template("Bonjour {nom}, tu as {age} ans")
-    t.input_variables.should contain("nom")
+  it "extracts template variables" do
+    t = LangChain::Core::PromptTemplate.from_template("Hello {name}, you are {age} years old")
+    t.input_variables.should contain("name")
     t.input_variables.should contain("age")
     t.input_variables.size.should eq(2)
   end
 
-  it "substitue les variables" do
-    t = LangChain::Core::PromptTemplate.from_template("Bonjour {nom} !")
-    t.format({"nom" => "Raj"}).should eq("Bonjour Raj !")
+  it "substitutes variables" do
+    t = LangChain::Core::PromptTemplate.from_template("Hello {name} !")
+    t.format({"name" => "Raj"}).should eq("Hello Raj !")
   end
 
-  it "lève une exception claire si une variable déclarée est absente" do
-    t = LangChain::Core::PromptTemplate.from_template("{a} et {b}")
+  it "raises a clear exception if a declared variable is missing" do
+    t = LangChain::Core::PromptTemplate.from_template("{a} and {b}")
     expect_raises(ArgumentError, /Missing prompt variables: b/) do
       t.format({"a" => "x"})
     end
   end
 
-  it "ne ré-injecte pas le contenu des valeurs (passe unique)" do
-    t = LangChain::Core::PromptTemplate.from_template("{a} et {b}")
-    t.format({"a" => "{b}", "b" => "SECRET"}).should eq("{b} et SECRET")
+  it "does not re-inject value contents (single pass)" do
+    t = LangChain::Core::PromptTemplate.from_template("{a} and {b}")
+    t.format({"a" => "{b}", "b" => "SECRET"}).should eq("{b} and SECRET")
   end
 
-  it "laisse littérales les accolades qui ne sont pas des variables substituées" do
-    t = LangChain::Core::PromptTemplate.from_template("{a} : {literalement}")
-    t.format({"a" => "x", "literalement" => "{pas_une_variable}"}).should eq("x : {pas_une_variable}")
+  it "leaves literal braces that are not substituted variables" do
+    t = LangChain::Core::PromptTemplate.from_template("{a}: {literally}")
+    t.format({"a" => "x", "literally" => "{not_a_variable}"}).should eq("x: {not_a_variable}")
   end
 
-  it "échappe les accolades littérales avec {{ et }}" do
-    t = LangChain::Core::PromptTemplate.from_template(%(Réponds en JSON : {{"ville": "{ville}"}}))
-    t.input_variables.should eq(Set{"ville"})
-    t.format({"ville" => "Paris"}).should eq(%(Réponds en JSON : {"ville": "Paris"}))
+  it "escapes literal braces with {{ and }}" do
+    t = LangChain::Core::PromptTemplate.from_template(%(Reply in JSON: {{"city": "{city}"}}))
+    t.input_variables.should eq(Set{"city"})
+    t.format({"city" => "Paris"}).should eq(%(Reply in JSON: {"city": "Paris"}))
   end
 
-  it "{{var}} est le texte littéral {var}, pas une variable" do
-    t = LangChain::Core::PromptTemplate.from_template("{{nom}} vs {nom}")
-    t.input_variables.should eq(Set{"nom"})
-    t.format({"nom" => "Raj"}).should eq("{nom} vs Raj")
+  it "{{var}} is the literal text {var}, not a variable" do
+    t = LangChain::Core::PromptTemplate.from_template("{{name}} vs {name}")
+    t.input_variables.should eq(Set{"name"})
+    t.format({"name" => "Raj"}).should eq("{name} vs Raj")
   end
 
-  it "est un Runnable(Hash, PromptValue)" do
+  it "is a Runnable(Hash, PromptValue)" do
     t = LangChain::Core::PromptTemplate.from_template("Hello {name}")
     value = t.invoke({"name" => "world"})
     value.should be_a(LangChain::Core::StringPromptValue)
@@ -52,38 +52,38 @@ describe LangChain::Core::PromptTemplate do
 end
 
 describe LangChain::Core::ChatPromptTemplate do
-  it "rend un gabarit multi-rôles" do
+  it "renders a multi-role template" do
     t = LangChain::Core::ChatPromptTemplate.from_messages([
-      {LangChain::Core::MessageRole::System, "Tu es {role}."},
+      {LangChain::Core::MessageRole::System, "You are {role}."},
       {LangChain::Core::MessageRole::User, "{question}"},
     ])
-    value = t.invoke({"role" => "un traducteur", "question" => "Comment vas-tu ?"})
+    value = t.invoke({"role" => "a translator", "question" => "How are you?"})
     value.should be_a(LangChain::Core::ChatPromptValue)
     messages = value.to_messages
     messages.size.should eq(2)
     messages[0].should be_a(LangChain::Core::SystemMessage)
-    messages[0].content.should eq("Tu es un traducteur.")
+    messages[0].content.should eq("You are a translator.")
     messages[1].should be_a(LangChain::Core::HumanMessage)
-    messages[1].content.should eq("Comment vas-tu ?")
+    messages[1].content.should eq("How are you?")
   end
 
-  it "supporte les messages assistant paramétrés" do
+  it "supports parameterized assistant messages" do
     t = LangChain::Core::ChatPromptTemplate.from_messages([
-      {LangChain::Core::MessageRole::Assistant, "Rappel : {fait}"},
+      {LangChain::Core::MessageRole::Assistant, "Reminder: {fact}"},
     ])
-    t.invoke({"fait" => "42"}).to_messages.first.should be_a(LangChain::Core::AIMessage)
+    t.invoke({"fact" => "42"}).to_messages.first.should be_a(LangChain::Core::AIMessage)
   end
 
-  it "rejette le rôle Tool explicitement" do
+  it "explicitly rejects the Tool role" do
     t = LangChain::Core::ChatPromptTemplate.from_messages([
       {LangChain::Core::MessageRole::Tool, "{x}"},
     ])
-    expect_raises(ArgumentError, /rôle Tool/) do
+    expect_raises(ArgumentError, /Tool role/) do
       t.invoke({"x" => "y"})
     end
   end
 
-  it "agrège les variables de tous les messages" do
+  it "aggregates variables from all messages" do
     t = LangChain::Core::ChatPromptTemplate.from_messages([
       {LangChain::Core::MessageRole::System, "{a}"},
       {LangChain::Core::MessageRole::User, "{b}"},
@@ -93,43 +93,43 @@ describe LangChain::Core::ChatPromptTemplate do
 
   describe "MessagesPlaceholder" do
     history = [
-      LangChain::Core::HumanMessage.new("Je m'appelle Raj").as(LangChain::Core::Message),
-      LangChain::Core::AIMessage.new("Enchanté Raj").as(LangChain::Core::Message),
+      LangChain::Core::HumanMessage.new("My name is Raj").as(LangChain::Core::Message),
+      LangChain::Core::AIMessage.new("Nice to meet you, Raj").as(LangChain::Core::Message),
     ]
 
     template = LangChain::Core::ChatPromptTemplate.from_messages([
-      {LangChain::Core::MessageRole::System, "Tu es {role}."},
+      {LangChain::Core::MessageRole::System, "You are {role}."},
       LangChain::Core::MessagesPlaceholder.new("history"),
       {LangChain::Core::MessageRole::User, "{question}"},
     ])
 
-    it "insère les messages fournis à format_messages à la place du placeholder" do
-      msgs = template.format_messages({"role" => "utile", "question" => "Mon nom ?"},
+    it "inserts the messages passed to format_messages in place of the placeholder" do
+      msgs = template.format_messages({"role" => "helpful", "question" => "My name?"},
         {"history" => history})
-      msgs.map(&.content).should eq(["Tu es utile.", "Je m'appelle Raj", "Enchanté Raj", "Mon nom ?"])
+      msgs.map(&.content).should eq(["You are helpful.", "My name is Raj", "Nice to meet you, Raj", "My name?"])
       msgs[2].should be_a(LangChain::Core::AIMessage)
       template.input_variables.should eq(Set{"role", "question"})
       template.message_variables.should eq(["history"])
     end
 
-    it "with_history : la mémoire liée est relue à CHAQUE rendu (contrat LCEL inchangé)" do
+    it "with_history: bound memory is re-read on EVERY render (LCEL contract unchanged)" do
       memory = LangChain::Memory::InMemoryChatHistory.new
       bound = template.with_history("history", memory)
-      input = {"role" => "utile", "question" => "q"}
+      input = {"role" => "helpful", "question" => "q"}
 
       bound.invoke(input).to_messages.size.should eq(2)
-      memory.add_user_message("salut")
-      bound.invoke(input).to_messages.map(&.content).should eq(["Tu es utile.", "salut", "q"])
+      memory.add_user_message("hi")
+      bound.invoke(input).to_messages.map(&.content).should eq(["You are helpful.", "hi", "q"])
     end
 
-    it "with_messages retourne une copie (le gabarit d'origine reste non lié)" do
+    it "with_messages returns a copy (the original template stays unbound)" do
       template.with_messages("history") { history }
-      expect_raises(ArgumentError, /Placeholder de messages 'history' sans source/) do
+      expect_raises(ArgumentError, /Messages placeholder 'history' without a source/) do
         template.invoke({"role" => "x", "question" => "y"})
       end
     end
 
-    it "placeholder optionnel : rendu vide sans source" do
+    it "optional placeholder: renders empty without a source" do
       t = LangChain::Core::ChatPromptTemplate.from_messages([
         LangChain::Core::MessagesPlaceholder.new("history", optional: true),
         {LangChain::Core::MessageRole::User, "{q}"},
@@ -137,20 +137,20 @@ describe LangChain::Core::ChatPromptTemplate do
       t.invoke({"q" => "x"}).to_messages.map(&.content).should eq(["x"])
     end
 
-    it "rejette la liaison d'un placeholder inexistant" do
-      expect_raises(ArgumentError, /Aucun MessagesPlaceholder nommé 'autre'/) do
-        template.with_messages("autre") { history }
+    it "rejects binding a nonexistent placeholder" do
+      expect_raises(ArgumentError, /No MessagesPlaceholder named 'other'/) do
+        template.with_messages("other") { history }
       end
     end
   end
 end
 
 describe LangChain::Core::ChatPromptValue do
-  it "se rend en texte lisible" do
-    msgs = [LangChain::Core::SystemMessage.new("sys"), LangChain::Core::HumanMessage.new("coucou")]
+  it "renders as readable text" do
+    msgs = [LangChain::Core::SystemMessage.new("sys"), LangChain::Core::HumanMessage.new("hey")]
     value = LangChain::Core::ChatPromptValue.new(msgs)
     value.to_string.should contain("system: sys")
-    value.to_string.should contain("user: coucou")
+    value.to_string.should contain("user: hey")
     value.to_messages.should eq(msgs)
   end
 end

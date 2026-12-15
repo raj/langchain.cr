@@ -1,8 +1,8 @@
 module LangChain::RAG
-  # Découpeur récursif basé sur les caractères.
-  # Explore la liste de séparateurs ordonnés (`["\n\n", "\n", " ", ""]`) pour maintenir
-  # la cohérence sémantique des paragraphes et des phrases autant que possible.
-  # Conserve les séparateurs par défaut (`keep_separator: true`, comme
+  # Recursive character-based splitter.
+  # Walks the ordered list of separators (`["\n\n", "\n", " ", ""]`) to maintain
+  # the semantic coherence of paragraphs and sentences as much as possible.
+  # Keeps separators by default (`keep_separator: true`, like
   # LangChain.py).
   class RecursiveCharacterTextSplitter < TextSplitter
     getter separators : Array(String)

@@ -1,8 +1,8 @@
 require "../spec_helper"
 
-# Serveur factice JSON-RPC 2.0 pour les tests du client MCP.
-# Conforme au protocole : répond au handshake `initialize`, ignore les
-# notifications (messages sans id), et sait émettre du bruit parasite.
+# Mock JSON-RPC 2.0 server for MCP client tests.
+# Protocol-compliant: answers the `initialize` handshake, ignores
+# notifications (messages without an id), and can emit stray noise.
 class MockMCPServer
   getter in_pipe : IO::FileDescriptor
   getter out_pipe : IO::FileDescriptor
@@ -12,23 +12,23 @@ class MockMCPServer
   @client_out : IO::FileDescriptor
   @running = true
 
-  # Modes perturbateurs pour tester la robustesse du transport :
-  # - `chaotic` : intercale (avant chaque réponse tools/*) une ligne non-JSON,
-  #   une notification serveur ET une réponse au mauvais id — le client doit
-  #   tout ignorer et appairer sur le bon id.
-  # - `swallow_tools_list` : ne répond jamais à tools/list (test du timeout).
+  # Disruptive modes for testing transport robustness:
+  # - `chaotic`: interleaves (before each tools/* response) a non-JSON line,
+  #   a server notification AND a response with the wrong id — the client must
+  #   ignore everything and match on the right id.
+  # - `swallow_tools_list`: never answers tools/list (timeout test).
   property chaotic = false
   property swallow_tools_list = false
-  # - `server_requests` : avant la réponse à tools/list, le serveur émet un
-  #   `ping` portant le MÊME id que la requête en cours, et un `roots/list`
-  #   à id chaîne — le client doit y répondre sans les confondre.
-  # - `delay_first_tools_list` : la 1re réponse à tools/list arrive après
-  #   ce délai (test de resynchronisation après timeout).
-  # - `paginate` : tools/list découpé en deux pages (`nextCursor`).
+  # - `server_requests`: before the response to tools/list, the server emits a
+  #   `ping` carrying the SAME id as the in-flight request, and a `roots/list`
+  #   with a string id — the client must answer them without confusing them.
+  # - `delay_first_tools_list`: the 1st response to tools/list arrives after
+  #   this delay (post-timeout resynchronization test).
+  # - `paginate`: tools/list split into two pages (`nextCursor`).
   property server_requests = false
   property delay_first_tools_list : Time::Span? = nil
   property paginate = false
-  # Réponses du CLIENT aux requêtes serveur.
+  # The CLIENT's replies to server requests.
   getter client_replies = [] of JSON::Any
   @tools_list_count = 0
 
@@ -43,7 +43,7 @@ class MockMCPServer
         handle_line(line)
       end
     rescue ex
-      # Arrêt normal du serveur factice
+      # Normal shutdown of the mock server
     end
   end
 
@@ -62,13 +62,13 @@ class MockMCPServer
     method = req["method"]?.try(&.as_s?)
     @received_methods << method if method
 
-    # Réponse du client à une requête serveur.
+    # The client's response to a server request.
     unless method
       @client_replies << req
       return
     end
 
-    # Notification (sans id) : aucune réponse attendue.
+    # Notification (without id): no response expected.
     return if method && req["id"]?.nil?
 
     id = req["id"].as_i64
@@ -104,7 +104,7 @@ class MockMCPServer
         "tools" => [
           {
             "name"        => "database_query",
-            "description" => "Exécute une requête SQL en lecture seule",
+            "description" => "Executes a read-only SQL query",
             "inputSchema" => {
               "type"       => "object",
               "properties" => {
@@ -115,7 +115,7 @@ class MockMCPServer
           },
           {
             "name"        => "fail_tool",
-            "description" => "Outil provoquant une erreur métier",
+            "description" => "Tool that triggers a business error",
             "inputSchema" => {"type" => "object", "properties" => Hash(String, JSON::Any).new},
           },
         ],
@@ -130,30 +130,30 @@ class MockMCPServer
         sql = args["query"].as_s
         reply(id, {
           "content" => [
-            {"type" => "text", "text" => "Résultat pour : #{sql}"},
+            {"type" => "text", "text" => "Result for: #{sql}"},
           ],
         })
       elsif tool_name == "fail_tool"
         reply(id, {
           "isError" => true,
           "content" => [
-            {"type" => "text", "text" => "Permission refusée"},
+            {"type" => "text", "text" => "Permission denied"},
           ],
         })
       else
-        reply_error(id, -32601, "Méthode d'outil introuvable")
+        reply_error(id, -32601, "Tool method not found")
       end
     else
-      reply_error(id, -32601, "Méthode inconnue : #{method}")
+      reply_error(id, -32601, "Unknown method: #{method}")
     end
   end
 
-  # Bruit parasite typique d'un serveur bavard : log non-JSON sur stdout,
-  # notification de logging, réponse tardive d'une autre requête.
+  # Typical stray noise from a chatty server: non-JSON log on stdout,
+  # logging notification, late response to another request.
   private def emit_noise : Nil
     emit_raw("== mock server log line ==")
     emit({"jsonrpc" => "2.0", "method" => "notifications/message",
-          "params" => {"level" => "info", "data" => "bruit"}})
+          "params" => {"level" => "info", "data" => "noise"}})
     emit({"jsonrpc" => "2.0", "id" => 999_999_i64, "result" => {} of String => JSON::Any})
   end
 
@@ -179,10 +179,10 @@ end
 
 module LangChain::MCP
   describe Client do
-    it "effectue le handshake initialize/initialized au démarrage" do
+    it "performs the initialize/initialized handshake at startup" do
       server = MockMCPServer.new
       client = server.client
-      client.list_tools # garantit le séquencement des traitements serveur
+      client.list_tools # guarantees server-side processing order
 
       server.received_methods.first.should eq("initialize")
       server.received_methods.should contain("notifications/initialized")
@@ -192,7 +192,7 @@ module LangChain::MCP
       client.close
     end
 
-    it "liste les outils déclarés par le serveur MCP" do
+    it "lists the tools declared by the MCP server" do
       server = MockMCPServer.new
       client = server.client
 
@@ -200,14 +200,14 @@ module LangChain::MCP
       tools.size.should eq(2)
 
       db_tool = tools.find { |t| t.name == "database_query" }.not_nil!
-      db_tool.description.should eq("Exécute une requête SQL en lecture seule")
+      db_tool.description.should eq("Executes a read-only SQL query")
       db_tool.parameters_schema["properties"]["query"]["type"].as_s.should eq("string")
 
       server.close
       client.close
     end
 
-    it "ignore notifications, réponses hors-séquence et lignes parasites (appariement par id)" do
+    it "ignores notifications, out-of-order responses and stray lines (matching by id)" do
       server = MockMCPServer.new
       server.chaotic = true
       client = server.client
@@ -216,18 +216,18 @@ module LangChain::MCP
       tools.size.should eq(2)
 
       result = client.call_tool("database_query", JSON.parse(%({"query": "SELECT 1"})))
-      result.should eq("Résultat pour : SELECT 1")
+      result.should eq("Result for: SELECT 1")
 
       server.close
       client.close
     end
 
-    it "lève MCPTimeoutError quand le serveur reste muet" do
+    it "raises MCPTimeoutError when the server stays silent" do
       server = MockMCPServer.new
       server.swallow_tools_list = true
       client = server.client(timeout: 50.milliseconds)
 
-      expect_raises(Errors::MCPTimeoutError, /Pas de réponse du serveur MCP/) do
+      expect_raises(Errors::MCPTimeoutError, /No response from MCP server/) do
         client.list_tools
       end
 
@@ -235,30 +235,30 @@ module LangChain::MCP
       client.close
     end
 
-    it "reste synchronisé après un timeout (réponse tardive ignorée, pas avalée)" do
-      # Revue : la fiber de lecture orpheline consommait la ligne suivante —
-      # la réponse de la requête suivante était perdue.
+    it "stays synchronized after a timeout (late response ignored, not swallowed)" do
+      # Review: the orphaned reader fiber consumed the next line —
+      # the next request's response was lost.
       server = MockMCPServer.new
       server.delay_first_tools_list = 150.milliseconds
       client = server.client(timeout: 100.milliseconds)
 
       expect_raises(Errors::MCPTimeoutError) { client.list_tools }
-      # La réponse tardive (id expiré) arrive AVANT celle-ci : ignorée.
+      # The late response (expired id) arrives BEFORE this one: ignored.
       client.call_tool("database_query", JSON.parse(%({"query": "SELECT 2"})))
-        .should eq("Résultat pour : SELECT 2")
+        .should eq("Result for: SELECT 2")
 
       server.close
       client.close
     end
 
-    it "répond aux requêtes serveur (ping) sans les confondre avec la réponse attendue" do
+    it "answers server requests (ping) without confusing them with the expected response" do
       server = MockMCPServer.new
       server.server_requests = true
       client = server.client
 
-      client.list_tools.size.should eq(2) # le ping au même id n'est pas pris pour la réponse
+      client.list_tools.size.should eq(2) # the ping with the same id is not taken for the response
 
-      # les réponses du client sont traitées en asynchrone par le mock
+      # client replies are processed asynchronously by the mock
       50.times { break if server.client_replies.size >= 2; sleep 5.milliseconds }
       server.client_replies.size.should eq(2)
       ping, roots = server.client_replies
@@ -270,7 +270,7 @@ module LangChain::MCP
       client.close
     end
 
-    it "suit la pagination de tools/list (nextCursor)" do
+    it "follows tools/list pagination (nextCursor)" do
       server = MockMCPServer.new
       server.paginate = true
       client = server.client
@@ -281,7 +281,7 @@ module LangChain::MCP
       client.close
     end
 
-    it "close débloque une requête en attente au lieu de la laisser pendre" do
+    it "close unblocks a pending request instead of leaving it hanging" do
       server = MockMCPServer.new
       server.swallow_tools_list = true
       client = server.client(timeout: nil)
@@ -294,17 +294,17 @@ module LangChain::MCP
         done.send(ex)
       end
       sleep 20.milliseconds
-      server.close # le serveur s'arrête : EOF côté client
+      server.close # the server stops: EOF on the client side
       select
       when error = done.receive
         error.should be_a(Errors::MCPError)
       when timeout(1.second)
-        fail "requête toujours bloquée après la fermeture"
+        fail "request still blocked after close"
       end
       client.close
     end
 
-    it "exécute un outil via tools/call" do
+    it "executes a tool via tools/call" do
       server = MockMCPServer.new
       client = server.client
 
@@ -312,20 +312,20 @@ module LangChain::MCP
       db_tool = tools.find { |t| t.name == "database_query" }.not_nil!
 
       result = db_tool.call(%({"query": "SELECT * FROM users"}))
-      result.should eq("Résultat pour : SELECT * FROM users")
+      result.should eq("Result for: SELECT * FROM users")
 
       server.close
       client.close
     end
 
-    it "gère le drapeau isError d'un outil MCP en levant ToolExecutionError" do
+    it "handles an MCP tool's isError flag by raising ToolExecutionError" do
       server = MockMCPServer.new
       client = server.client
 
       tools = client.list_tools
       fail_tool = tools.find { |t| t.name == "fail_tool" }.not_nil!
 
-      expect_raises(Errors::ToolExecutionError, /Permission refusée/) do
+      expect_raises(Errors::ToolExecutionError, /Permission denied/) do
         fail_tool.call("{}")
       end
 
@@ -333,7 +333,7 @@ module LangChain::MCP
       client.close
     end
 
-    it "s'intègre directement avec le ToolRegistry de langchain.cr" do
+    it "integrates directly with langchain.cr's ToolRegistry" do
       server = MockMCPServer.new
       client = server.client
 
@@ -342,7 +342,7 @@ module LangChain::MCP
 
       registry.has_tool?("database_query").should be_true
       res = registry.execute("database_query", %({"query": "COUNT(*)"}))
-      res.should eq("Résultat pour : COUNT(*)")
+      res.should eq("Result for: COUNT(*)")
 
       server.close
       client.close

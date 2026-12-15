@@ -1,6 +1,6 @@
 module LangChain::Core
-  # `LambdaTool` permet d'instancier un outil ad hoc via un bloc prenant
-  # les arguments JSON bruts sous forme de `String`.
+  # `LambdaTool` allows instantiating an ad hoc tool via a block taking
+  # the raw JSON arguments as a `String`.
   class LambdaTool < Tool
     getter name : String
     getter description : String
@@ -25,8 +25,8 @@ module LangChain::Core
     end
   end
 
-  # `TypedLambdaTool` permet d'instancier un `TypedTool` ad hoc via un bloc prenant
-  # directement le struct d'arguments typé et désérialisé.
+  # `TypedLambdaTool` allows instantiating an ad hoc `TypedTool` via a block taking
+  # the typed, deserialized arguments struct directly.
   class TypedLambdaTool(ArgsT) < TypedTool(ArgsT)
     getter name : String
     getter description : String

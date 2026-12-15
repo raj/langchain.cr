@@ -1,15 +1,15 @@
 module LangChain::Core
-  # Parser JSON typé : désérialise le contenu de la réponse vers `T`
-  # (struct ou class incluant `JSON::Serializable`).
+  # Typed JSON parser: deserializes the response content into `T`
+  # (struct or class including `JSON::Serializable`).
   #
-  # Tolère les clôtures Markdown (` ```json ... ``` `) et le JSON noyé dans
-  # du texte prolix (objets ET tableaux, via `JsonSanitizer`) ; lève
-  # `Errors::OutputParserError` sinon.
+  # Tolerates Markdown fences (` ```json ... ``` `) and JSON drowned in
+  # verbose text (objects AND arrays, via `JsonSanitizer`); raises
+  # `Errors::OutputParserError` otherwise.
   class JsonOutputParser(T) < BaseOutputParser(T)
     def parse(text : String) : T
       T.from_json(JsonSanitizer.extract(text))
     rescue ex : JSON::ParseException
-      raise Errors::OutputParserError.new("Réponse non conforme JSON : #{ex.message}")
+      raise Errors::OutputParserError.new("Non-JSON-compliant response: #{ex.message}")
     end
   end
 end

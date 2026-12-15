@@ -1,76 +1,76 @@
-# Analyse Architecturale & Plan de Migration : `langchain` (Python) → `langchain.cr` (Crystal)
+# Architectural Analysis & Migration Plan: `langchain` (Python) → `langchain.cr` (Crystal)
 
-Ce document formalise l'analyse technique du dépôt officiel Python `langchain` (situé dans le workspace) et définit l'architecture cible, les choix idiomatiques et la feuille de route pour concevoir **`langchain.cr`**, un shard Crystal de référence pour l'écosystème d'orchestration IA et d'agents autonomes.
+This document formalizes the technical analysis of the official Python `langchain` repository (located in the workspace) and defines the target architecture, the idiomatic choices, and the roadmap for designing **`langchain.cr`**, a reference Crystal shard for the AI orchestration and autonomous agents ecosystem.
 
 ---
 
-## 1. Audit & Constats du Projet Python (`langchain`)
+## 1. Audit & Findings from the Python Project (`langchain`)
 
-### 1.1 Anatomie du Monorepo Python
+### 1.1 Anatomy of the Python Monorepo
 
-L'inspection de `/home/raj/Documents/code/perso/langchain` révèle la refonte engagée par l'équipe LangChain vers sa version 1.x / modularisée :
+Inspection of `/home/raj/Documents/code/perso/langchain` reveals the overhaul undertaken by the LangChain team toward its 1.x / modularized version:
 
 ```
 langchain/
 ├── libs/
-│   ├── core/               # langchain-core (v1.7.0) : Abstractions pures, interfaces, LCEL
-│   ├── langchain_v1/       # langchain (v1.0+) : Orchestration moderne, agents stateful, MCP
-│   ├── langchain/          # langchain_classic : Rétrocompatibilité legacy (chains v0, AgentExecutor v0)
-│   ├── text-splitters/     # Découpage de documents (Recursive, Markdown, Code, HTML)
-│   ├── partners/           # 15+ packages fournisseurs (openai, anthropic, ollama, deepseek, etc.)
-│   └── standard-tests/     # Suite de tests de conformité inter-fournisseurs
+│   ├── core/               # langchain-core (v1.7.0): Pure abstractions, interfaces, LCEL
+│   ├── langchain_v1/       # langchain (v1.0+): Modern orchestration, stateful agents, MCP
+│   ├── langchain/          # langchain_classic: Legacy backward compatibility (v0 chains, AgentExecutor v0)
+│   ├── text-splitters/     # Document splitting (Recursive, Markdown, Code, HTML)
+│   ├── partners/           # 15+ provider packages (openai, anthropic, ollama, deepseek, etc.)
+│   └── standard-tests/     # Cross-provider conformance test suite
 ```
 
-### 1.2 Ce que LangChain a réussi (À préserver et transposer)
+### 1.2 What LangChain Got Right (To Preserve and Transpose)
 
-1. **Le Modèle de Données Universel des Messages** :
-   - Hiérarchie claire : `SystemMessage`, `HumanMessage`, `AIMessage` (porteur des `tool_calls` et token usage), `ToolMessage` (résultat d'exécution d'un outil).
-   - Support des blocs multimédias (texte, image, document) et des chunks de streaming (`AIMessageChunk`).
-2. **LCEL (LangChain Expression Language)** :
-   - Composition fonctionnelle via l'opérateur pipe `|` (`prompt | model | parser`).
-   - Abstraction unifiée `Runnable` offrant une interface standardisée pour tous les maillons.
-3. **Le Paradigme Tool Calling Moderne** :
-   - Abandon des anciens parseurs de prompts par expressions régulières (ReAct textuel pur) au profit de l'invocation d'outils structurés (*Function / Tool Calling* natif des LLM).
-4. **Architecture Découplée RAG** :
-   - Séparation stricte : `Document` → `TextSplitter` → `Embeddings` → `VectorStore` → `Retriever`.
+1. **The Universal Message Data Model**:
+   - Clear hierarchy: `SystemMessage`, `HumanMessage`, `AIMessage` (carrying `tool_calls` and token usage), `ToolMessage` (tool execution result).
+   - Support for multimedia blocks (text, image, document) and streaming chunks (`AIMessageChunk`).
+2. **LCEL (LangChain Expression Language)**:
+   - Functional composition via the pipe operator `|` (`prompt | model | parser`).
+   - Unified `Runnable` abstraction providing a standardized interface for all the links in the chain.
+3. **The Modern Tool Calling Paradigm**:
+   - Abandonment of the old prompt parsers based on regular expressions (pure text ReAct) in favor of structured tool invocation (*native LLM function / tool calling*).
+4. **Decoupled RAG Architecture**:
+   - Strict separation: `Document` → `TextSplitter` → `Embeddings` → `VectorStore` → `Retriever`.
 
-### 1.3 Dette Technique & Défauts de Design de la version Python (À éviter)
+### 1.3 Technical Debt & Design Flaws of the Python Version (To Avoid)
 
-1. **La Dualité Asynchrone / Synchrone ("Function Coloring")** :
-   - En Python, chaque composant doit implémenter deux variantes : `invoke`/`ainvoke`, `stream`/`astream`, `batch`/`abatch`. Cela double la surface d'API et complexifie la maintenance.
-2. **Surcharge de Pydantic et Validation Runtime Coûteuse** :
-   - Chaque passage de données subit des validations et conversions dynamiques Pydantic, dégradant la latence lors de flux de streaming intenses ou de RAG à haute fréquence.
-3. **Complexité Excessive de `Runnable`** :
-   - `langchain_core/runnables/base.py` dépasse 240 Ko et contient des dizaines de classes internes complexes (binding, fallbacks, retry, mapping, router, traceurs) souvent difficiles à déboguer.
-4. **Fragmentation Extrême des Dépendances** :
-   - La dispersion en plus de 20 paquets PyPI autonomes complique les versions pour les utilisateurs finaux.
-5. **Code Legacy volumineux (`langchain_classic`)** :
-   - Des dizaines de vieilles chaînes monolithiques (`RetrievalQA`, `LLMChain`, `ConversationChain`) ont été remplacées par de simples compositions LCEL et ne doivent **pas** être portées.
+1. **The Async/Sync Duality ("Function Coloring")**:
+   - In Python, every component must implement two variants: `invoke`/`ainvoke`, `stream`/`astream`, `batch`/`abatch`. This doubles the API surface and complicates maintenance.
+2. **Pydantic Overhead and Costly Runtime Validation**:
+   - Every data transfer undergoes Pydantic dynamic validations and conversions, degrading latency during intense streaming flows or high-frequency RAG.
+3. **Excessive Complexity of `Runnable`**:
+   - `langchain_core/runnables/base.py` exceeds 240 KB and contains dozens of complex internal classes (binding, fallbacks, retry, mapping, router, tracers) that are often difficult to debug.
+4. **Extreme Dependency Fragmentation**:
+   - Dispersion across more than 20 standalone PyPI packages complicates version management for end users.
+5. **Bulky Legacy Code (`langchain_classic`)**:
+   - Dozens of old monolithic chains (`RetrievalQA`, `LLMChain`, `ConversationChain`) have been replaced by simple LCEL compositions and must **not** be ported.
 
 ---
 
-## 2. Décisions de Design & Bonnes Pratiques Crystal
+## 2. Design Decisions & Crystal Best Practices
 
-### 2.1 Les Piliers Idiomatiques de `langchain.cr`
+### 2.1 The Idiomatic Pillars of `langchain.cr`
 
-| Pilier | Réalité Python | Solution Idiomatique Crystal (`langchain.cr`) |
+| Pillar | Python Reality | Idiomatic Crystal Solution (`langchain.cr`) |
 |---|---|---|
-| **Concurrence** | Schisme `asyncio` (`async def` vs `def`) | **Fibers + Channels natifs (CSP)** : Code à syntaxe synchrone, mais E/S 100% non-bloquantes via l'event loop Crystal. Une seule méthode `invoke`. |
-| **Typage & Données** | Pydantic v2 (runtime validation) | **Typage statique strict + `JSON::Serializable`** : Zéro coût d'exécution pour la validation, vérification dès la compilation. |
-| **LCEL** | Opérateur `__or__` avec typage `Any` laxiste | **Génériques stricts `Runnable(Input, Output)`** : `A | B` ne compile que si le type de sortie de A correspond au type d'entrée de B. |
-| **Streaming** | Générateurs asynchrones (`AsyncIterator`) | **Blocs itérateurs ou Channels Crystal** : `model.stream(prompt) { \|chunk\| ... }` ou retour d'un `Channel(AIMessageChunk)`. |
-| **Outils (Tools)** | Schémas inspectés par réflexion dynamique | **Macros Crystal compile-time** : Génération automatique du JSON Schema conforme OpenAI/Anthropic à partir des types de structs/méthodes. |
-| **Packaging** | Éparpillement en dizaines de repos | **Shard unique modulaire** avec sous-espaces de noms propres et inclusion sélective (`require "langchain/providers/openai"`). |
+| **Concurrency** | `asyncio` split (`async def` vs `def`) | **Native Fibers + Channels (CSP)**: Synchronously styled code, but 100% non-blocking I/O via the Crystal event loop. A single `invoke` method. |
+| **Typing & Data** | Pydantic v2 (runtime validation) | **Strict static typing + `JSON::Serializable`**: Zero runtime cost for validation, verification at compile time. |
+| **LCEL** | `__or__` operator with lax `Any` typing | **Strict generics `Runnable(Input, Output)`**: `A | B` only compiles if A's output type matches B's input type. |
+| **Streaming** | Async generators (`AsyncIterator`) | **Iterator blocks or Crystal Channels**: `model.stream(prompt) { \|chunk\| ... }` or return a `Channel(AIMessageChunk)`. |
+| **Tools** | Schemas inspected via dynamic reflection | **Compile-time Crystal macros**: Automatic generation of the OpenAI/Anthropic-compliant JSON Schema from struct/method types. |
+| **Packaging** | Scattering across dozens of repositories | **Single modular shard** with clean namespaces and selective inclusion (`require "langchain/providers/openai"`). |
 
-### 2.2 Zéro Dépendance Inutile
+### 2.2 Zero Unnecessary Dependencies
 
-Crystal dispose d'une bibliothèque standard remarquable (`http/client`, `json`, `yaml`, `uri`, `log`, `spec`, `fiber`). `langchain.cr` s'appuiera prioritairement sur la stdlib sans introduire de shards superflus.
+Crystal has a remarkable standard library (`http/client`, `json`, `yaml`, `uri`, `log`, `spec`, `fiber`). `langchain.cr` will primarily rely on the stdlib without introducing superfluous shards.
 
 ---
 
-## 3. Matrice de Mapping Technique
+## 3. Technical Mapping Matrix
 
-### 3.1 Abstractions Fondamentales
+### 3.1 Core Abstractions
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -98,7 +98,7 @@ Crystal dispose d'une bibliothèque standard remarquable (`http/client`, `json`,
 └────────────────────────────────────────────────────────┘
 ```
 
-### 3.2 Modèles de Messages
+### 3.2 Message Models
 
 ```crystal
 module LangChain
@@ -140,7 +140,7 @@ module LangChain
     struct FunctionCall
       include JSON::Serializable
       getter name : String
-      getter arguments : String # Format JSON
+      getter arguments : String # JSON format
     end
   end
 
@@ -163,16 +163,16 @@ module LangChain
 end
 ```
 
-### 3.3 LCEL Typé en Crystal : `Runnable(Input, Output)`
+### 3.3 Typed LCEL in Crystal: `Runnable(Input, Output)`
 
-En Crystal, le pattern LCEL est modélisé de façon robuste avec les types génériques :
+In Crystal, the LCEL pattern is robustly modeled with generic types:
 
 ```crystal
 module LangChain
   module Runnable(Input, Output)
     abstract def invoke(input : Input, config : Config? = nil) : Output
 
-    # Exécution en lot concurrente via Fibers
+    # Concurrent batch execution via Fibers
     def batch(inputs : Enumerable(Input), max_concurrency : Int32 = 5) : Array(Output)
       channel = Channel(Tuple(Int32, Output)).new
       results = Array(Output?).new(inputs.size, nil)
@@ -191,7 +191,7 @@ module LangChain
       results.map(&.not_nil!)
     end
 
-    # Composition de pipeline : `self | next_runnable`
+    # Pipeline composition: `self | next_runnable`
     def |(other : Runnable(Output, NextOutput)) forall NextOutput
       Chain(Input, Output, NextOutput).new(self, other)
     end
@@ -212,11 +212,11 @@ end
 ```
 
 > [!TIP]
-> Si l'on tente de lier un `PromptTemplate` produisant un `Array(Message)` à un `StringParser` attendant une `String`, le compilateur Crystal lève une erreur de compilation claire indiquant le type mismatch, éliminant tout crash à l'exécution.
+> If you try to bind a `PromptTemplate` producing an `Array(Message)` to a `StringParser` expecting a `String`, the Crystal compiler raises a clear compile-time error indicating the type mismatch, eliminating any runtime crash.
 
-### 3.4 DSL de Déclaration d'Outils (Tools) via Macros
+### 3.4 Tool Declaration DSL via Macros
 
-Au lieu d'analyser les docstrings Python par regex, Crystal permet d'extraire la signature à la compilation :
+Instead of parsing Python docstrings with regex, Crystal makes it possible to extract the signature at compile time:
 
 ```crystal
 abstract class LangChain::Tool
@@ -226,7 +226,7 @@ abstract class LangChain::Tool
   abstract def call(args_json : String) : String
 end
 
-# Exemple d'implémentation par macro :
+# Example macro-based implementation:
 class WeatherTool < LangChain::Tool
   def name : String
     "get_weather"
@@ -236,7 +236,7 @@ class WeatherTool < LangChain::Tool
     "Get current weather information for a specified location."
   end
 
-  # Schéma généré automatiquement ou décrit de manière typée
+  # Automatically generated schema, or described in a typed way
   def parameters_schema : JSON::Any
     JSON.parse(%({
       "type": "object",
@@ -248,7 +248,7 @@ class WeatherTool < LangChain::Tool
     }))
   end
 
-  # Arguments désérialisés dans un struct typé
+  # Arguments deserialized into a typed struct
   struct Params
     include JSON::Serializable
     getter location : String
@@ -264,9 +264,9 @@ end
 
 ---
 
-## 4. Structure de Projet Cible (`langchain.cr`)
+## 4. Target Project Structure (`langchain.cr`)
 
-Le shard respectera l'arborescence standard Crystal :
+The shard will respect the standard Crystal layout:
 
 ```
 langchain.cr/
@@ -274,11 +274,11 @@ langchain.cr/
 ├── LICENSE
 ├── README.md
 ├── src/
-│   ├── langchain.cr                          # Point d'entrée principal
+│   ├── langchain.cr                          # Main entry point
 │   ├── langchain/
 │   │   ├── version.cr
-│   │   ├── errors.cr                         # Hiérarchie d'exceptions typées
-│   │   ├── core/                             # Équivalent langchain-core
+│   │   ├── errors.cr                         # Typed exception hierarchy
+│   │   ├── core/                             # langchain-core equivalent
 │   │   │   ├── messages.cr
 │   │   │   ├── prompt_values.cr
 │   │   │   ├── prompts/
@@ -306,7 +306,7 @@ langchain.cr/
 │   │   │   └── tools/
 │   │   │       ├── base_tool.cr
 │   │   │       └── tool_registry.cr
-│   │   ├── rag/                              # Découpage et recherche documentaire
+│   │   ├── rag/                              # Document splitting and retrieval
 │   │   │   ├── text_splitters/
 │   │   │   │   ├── base_text_splitter.cr
 │   │   │   │   ├── character_splitter.cr
@@ -314,14 +314,14 @@ langchain.cr/
 │   │   │   │   └── markdown_splitter.cr
 │   │   │   └── retrievers/
 │   │   │       └── vector_store_retriever.cr
-│   │   ├── providers/                        # Connecteurs LLM
-│   │   │   ├── openai_compatible.cr          # Base réutilisable
+│   │   ├── providers/                        # LLM connectors
+│   │   │   ├── openai_compatible.cr          # Reusable base
 │   │   │   ├── openai.cr                     # OpenAI Chat + Embeddings
-│   │   │   ├── ollama.cr                     # Inférence locale
+│   │   │   ├── ollama.cr                     # Local inference
 │   │   │   ├── anthropic.cr                  # Claude Messages API
 │   │   │   ├── deepseek.cr
 │   │   │   └── groq.cr
-│   │   ├── agents/                           # Équivalent langchain_v1/agents
+│   │   ├── agents/                           # langchain_v1/agents equivalent
 │   │   │   ├── state.cr
 │   │   │   ├── middleware.cr
 │   │   │   ├── tool_calling_agent.cr
@@ -329,7 +329,7 @@ langchain.cr/
 │   │   ├── memory/
 │   │   │   ├── chat_message_history.cr
 │   │   │   └── window_buffer_memory.cr
-│   │   └── mcp/                              # Support Model Context Protocol
+│   │   └── mcp/                              # Model Context Protocol support
 │   │       ├── client.cr
 │   │       └── protocol.cr
 ├── spec/
@@ -358,11 +358,11 @@ langchain.cr/
 
 ---
 
-## 5. Spécifications Détaillées des Composants Clés
+## 5. Detailed Specifications of the Key Components
 
-### 5.1 Gestion du Streaming via Server-Sent Events (SSE)
+### 5.1 Streaming Management via Server-Sent Events (SSE)
 
-En Python, `httpx` gère le streaming avec des générateurs asynchrones complexes. En Crystal, la stdlib `HTTP::Client` permet de consommer le corps de réponse sous forme d'un flux continu ligne à ligne :
+In Python, `httpx` handles streaming with complex async generators. In Crystal, the stdlib `HTTP::Client` lets you consume the response body as a continuous line-by-line stream:
 
 ```crystal
 def stream(messages : Array(Message), config : RunnableConfig? = nil,
@@ -394,9 +394,9 @@ def stream(messages : Array(Message), config : RunnableConfig? = nil,
 end
 ```
 
-### 5.2 Structured Output sans Pydantic
+### 5.2 Structured Output without Pydantic
 
-Pour contraindre le modèle à retourner un schéma JSON strict et obtenir une instance typée en Crystal :
+To constrain the model to return a strict JSON schema and obtain a typed instance in Crystal:
 
 ```crystal
 def with_structured_output(target_class : T.class) forall T
@@ -411,16 +411,16 @@ class StructuredOutputRunnable(T)
 
   def invoke(input : Array(Message), config : Config? = nil) : T
     schema = generate_json_schema(T)
-    # Configure le mode JSON Schema ou Tool Calling forcé vers le modèle
+    # Configure JSON Schema mode or forced tool calling for the model
     ai_message = @model.invoke_with_schema(input, schema)
     T.from_json(ai_message.content)
   end
 end
 ```
 
-### 5.3 Moteur de RAG & Similarité Vectorielle Simple en Crystal
+### 5.3 Simple RAG Engine & Vector Similarity in Crystal
 
-Le calcul de similarité cosinus s'implémente directement et sans dépendance C :
+The cosine similarity computation is implemented directly and without a C dependency:
 
 ```crystal
 module LangChain::RAG
@@ -444,16 +444,16 @@ end
 
 ---
 
-## 6. Feuille de Route & Plan de Migration par Phases
+## 6. Roadmap & Phased Migration Plan
 
 ```mermaid
 flowchart TD
-    P0["Phase 0 : Cœur & Contrats Typés\n(Messages, Prompts, LCEL, Parsers)"]
-    P1["Phase 1 : ChatModels & Fournisseurs\n(OpenAI-compatible, Ollama, Anthropic)"]
-    P2["Phase 2 : Outils & Structured Output\n(ToolRegistry, Macros, JSON Schema)"]
-    P3["Phase 3 : RAG & Découpage Documentaire\n(Splitters, Embeddings, InMemoryStore)"]
-    P4["Phase 4 : Agents Autonomes & Orchestration\n(ToolCallingAgent, Middlewares, MCP)"]
-    P5["Phase 5 : Outillage, Specs & Documentation\n(Specs WebMock, crystal doc, Exemples)"]
+    P0["Phase 0: Core & Typed Contracts\n(Messages, Prompts, LCEL, Parsers)"]
+    P1["Phase 1: ChatModels & Providers\n(OpenAI-compatible, Ollama, Anthropic)"]
+    P2["Phase 2: Tools & Structured Output\n(ToolRegistry, Macros, JSON Schema)"]
+    P3["Phase 3: RAG & Document Splitting\n(Splitters, Embeddings, InMemoryStore)"]
+    P4["Phase 4: Autonomous Agents & Orchestration\n(ToolCallingAgent, Middlewares, MCP)"]
+    P5["Phase 5: Tooling, Specs & Documentation\n(WebMock specs, crystal doc, Examples)"]
 
     P0 --> P1
     P1 --> P2
@@ -462,65 +462,65 @@ flowchart TD
     P4 --> P5
 ```
 
-### Phase 0 : Cœur & Contrats Typés (`langchain/core`)
-- [ ] Initialiser le shard (`shard.yml`, structure `src/` et `spec/`).
-- [ ] Implémenter les messages : `Message`, `SystemMessage`, `HumanMessage`, `AIMessage`, `ToolMessage`.
-- [ ] Implémenter le streaming chunk : `AIMessageChunk`.
-- [ ] Implémenter `PromptTemplate` et `ChatPromptTemplate` avec remplacement sûr de paramètres (`{variable}`).
-- [ ] Implémenter le module générique `Runnable(Input, Output)` et la composition via l'opérateur `|`.
-- [ ] Implémenter `StringOutputParser` et `JsonOutputParser`.
-- [ ] Tests unitaires sur la sérialisation, la composition de chaînes et l'assemblage de prompts.
+### Phase 0: Core & Typed Contracts (`langchain/core`)
+- [ ] Initialize the shard (`shard.yml`, `src/` and `spec/` structure).
+- [ ] Implement the messages: `Message`, `SystemMessage`, `HumanMessage`, `AIMessage`, `ToolMessage`.
+- [ ] Implement the streaming chunk: `AIMessageChunk`.
+- [ ] Implement `PromptTemplate` and `ChatPromptTemplate` with safe parameter replacement (`{variable}`).
+- [ ] Implement the generic `Runnable(Input, Output)` module and composition via the `|` operator.
+- [ ] Implement `StringOutputParser` and `JsonOutputParser`.
+- [ ] Unit tests for serialization, chain composition, and prompt assembly.
 
-### Phase 1 : Abstraction LLM & Premiers Fournisseurs
-- [ ] Définir la classe abstraite `BaseChatModel` (`invoke`, `stream`, `batch`).
-- [ ] Implémenter `OpenAICompatibleChatModel` avec pool de connexions HTTP (`HTTP::Client`).
-- [ ] Implémenter `Providers::OpenAI` (support modèles GPT, chat completions, streaming SSE).
-- [ ] Implémenter `Providers::Ollama` (modèles locaux Llama 3, Mistral, Qwen sans clé API).
-- [ ] Implémenter `Providers::Anthropic` (Messages API pour Claude 3.5 Sonnet).
-- [ ] Implémenter la gestion d'erreurs d'API (`RateLimitError`, `AuthenticationError`, `InvalidRequestError`).
-- [ ] Specs d'intégration mockées (`WebMock.cr`).
+### Phase 1: LLM Abstraction & First Providers
+- [ ] Define the abstract `BaseChatModel` class (`invoke`, `stream`, `batch`).
+- [ ] Implement `OpenAICompatibleChatModel` with an HTTP connection pool (`HTTP::Client`).
+- [ ] Implement `Providers::OpenAI` (GPT model support, chat completions, SSE streaming).
+- [ ] Implement `Providers::Ollama` (local Llama 3, Mistral, Qwen models without an API key).
+- [ ] Implement `Providers::Anthropic` (Messages API for Claude 3.5 Sonnet).
+- [ ] Implement API error handling (`RateLimitError`, `AuthenticationError`, `InvalidRequestError`).
+- [ ] Mocked integration specs (`WebMock.cr`).
 
-### Phase 2 : Système de Tools & Structured Output
-- [ ] Définir la classe de base `Tool` et le registre d'outils `ToolRegistry`.
-- [ ] Fournir des macros d'aide pour générer automatiquement le schéma JSON des paramètres.
-- [ ] Intégrer les `tool_calls` dans `AIMessage` et supporter l'envoi de la liste d'outils aux LLM.
-- [ ] Implémenter `with_structured_output(T)` avec désérialisation directe en structs Crystal.
-- [ ] Tests unitaires sur l'invocation d'outils et le mapping JSON.
+### Phase 2: Tool System & Structured Output
+- [ ] Define the base `Tool` class and the `ToolRegistry` tool registry.
+- [ ] Provide helper macros to automatically generate the parameters' JSON schema.
+- [ ] Integrate `tool_calls` into `AIMessage` and support sending the list of tools to LLMs.
+- [ ] Implement `with_structured_output(T)` with direct deserialization into Crystal structs.
+- [ ] Unit tests for tool invocation and JSON mapping.
 
-### Phase 3 : Text Splitters & RAG
-- [ ] Définir la structure `Document` (texte, identifiant, métadonnées `Hash(String, JSON::Any)`).
-- [ ] Implémenter `CharacterTextSplitter` et `RecursiveCharacterTextSplitter`.
-- [ ] Implémenter `MarkdownTextSplitter` (respect des titres et blocs de code).
-- [ ] Définir l'interface `BaseEmbeddings` et le connecteur `OpenAIEmbeddings`.
-- [ ] Implémenter `InMemoryVectorStore` avec recherche par similarité cosinus (`similarity_search(query, k)`).
-- [ ] Implémenter `VectorStoreRetriever` convertible en `Runnable` LCEL.
+### Phase 3: Text Splitters & RAG
+- [ ] Define the `Document` structure (text, identifier, metadata `Hash(String, JSON::Any)`).
+- [ ] Implement `CharacterTextSplitter` and `RecursiveCharacterTextSplitter`.
+- [ ] Implement `MarkdownTextSplitter` (respect for headings and code blocks).
+- [ ] Define the `BaseEmbeddings` interface and the `OpenAIEmbeddings` connector.
+- [ ] Implement `InMemoryVectorStore` with cosine similarity search (`similarity_search(query, k)`).
+- [ ] Implement `VectorStoreRetriever` convertible to an LCEL `Runnable`.
 
-### Phase 4 : Agents Autonomes & Orchestration
-- [ ] Implémenter l'état de l'agent : `AgentState` (historique des messages, variables de contexte).
-- [ ] Implémenter `ToolCallingAgent` : boucle de décision ReAct (Appel LLM → Résolution des ToolCalls → Appel des fonctions → Réinjection des ToolMessages → Réponse finale).
-- [ ] Implémenter les `Middlewares` d'agent (journalisation `Log`, limitation du nombre d'étapes `max_iterations`, garde-fous).
-- [ ] Implémenter un client **MCP (Model Context Protocol)** pour charger dynamiquement les outils depuis des serveurs MCP.
-- [ ] Support de la mémoire de conversation (`ChatMessageHistory`, `WindowBufferMemory`).
+### Phase 4: Autonomous Agents & Orchestration
+- [ ] Implement the agent state: `AgentState` (message history, context variables).
+- [ ] Implement `ToolCallingAgent`: ReAct decision loop (LLM call → ToolCall resolution → Function calls → ToolMessage re-injection → Final response).
+- [ ] Implement agent `Middlewares` (`Log` logging, `max_iterations` step limiting, guardrails).
+- [ ] Implement an **MCP (Model Context Protocol)** client to dynamically load tools from MCP servers.
+- [ ] Support for conversation memory (`ChatMessageHistory`, `WindowBufferMemory`).
 
-### Phase 5 : Stabilisation, Documentation & Écosystème
-- [ ] Documentation générée via `crystal doc`.
-- [ ] Série d'exemples pas-à-pas dans `examples/` :
-  - CLI interactif avec streaming fluide.
-  - Pipeline RAG indexant des fichiers Markdown locaux.
-  - Agent autonome connecté à Ollama et des outils système locaux.
-- [ ] Intégration continue (GitHub Actions : `crystal spec`, `crystal tool format`).
+### Phase 5: Stabilization, Documentation & Ecosystem
+- [ ] Documentation generated via `crystal doc`.
+- [ ] Series of step-by-step examples in `examples/`:
+  - Interactive CLI with smooth streaming.
+  - RAG pipeline indexing local Markdown files.
+  - Autonomous agent connected to Ollama and local system tools.
+- [ ] Continuous integration (GitHub Actions: `crystal spec`, `crystal tool format`).
 
 ---
 
-## 7. Pièges Spécifiques à Crystal & Règles d'Or
+## 7. Crystal-Specific Pitfalls & Golden Rules
 
-1. **Éviter le polymorphisme excessif basé sur `Object` ou `Union` trop large** :
-   - En Crystal, les unions géantes (ex: `String | Int32 | Float64 | Array(Message) | ...`) nuisent aux performances et obscurcissent le code.
-   - Utiliser des types génériques stricts (`Runnable(Input, Output)`) ou des structs dédiées.
-2. **Gestion des allocations dans les flux de streaming** :
-   - Les LLM émettent des centaines de micro-chunks en SSE. Éviter d'allouer de multiples strings intermédiaires : utiliser `String::Builder` ou streamer directement dans un `IO`.
-3. **Timeouts et Connexions HTTP Longues** :
-   - Les appels LLM (particulièrement avec du gros raisonnement ou des modèles locaux lents) peuvent prendre plusieurs dizaines de secondes.
-   - Configurer explicitement `read_timeout` et `connect_timeout` sur `HTTP::Client` (ex: 120 secondes par défaut).
-4. **Macros : Clarté avant Magie** :
-   - Ne pas surcharger le code de macros opaques. Privilégier les méthodes et classes classiques; réserver les macros à la génération de schémas JSON Schema et à l'enregistrement déclaratif d'outils.
+1. **Avoid excessive polymorphism based on `Object` or overly broad `Union`**:
+   - In Crystal, giant unions (e.g. `String | Int32 | Float64 | Array(Message) | ...`) hurt performance and obscure the code.
+   - Use strict generic types (`Runnable(Input, Output)`) or dedicated structs.
+2. **Allocation management in streaming flows**:
+   - LLMs emit hundreds of micro-chunks over SSE. Avoid allocating multiple intermediate strings: use `String::Builder` or stream directly into an `IO`.
+3. **Timeouts and Long HTTP Connections**:
+   - LLM calls (particularly with large reasoning or slow local models) can take several dozen seconds.
+   - Explicitly configure `read_timeout` and `connect_timeout` on `HTTP::Client` (e.g. 120 seconds by default).
+4. **Macros: Clarity Before Magic**:
+   - Do not overload the code with opaque macros. Prefer classic methods and classes; reserve macros for JSON Schema generation and declarative tool registration.

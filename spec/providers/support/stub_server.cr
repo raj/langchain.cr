@@ -1,18 +1,18 @@
 require "http/server"
 
-# Serveur HTTP stub local pour les specs des providers (cf. implementation.md
-# Sprint 1 : « serveur HTTP stub local (stdlib HTTP::Server) pour ne pas
-# dépendre d'un shard tiers en runtime »).
+# Local stub HTTP server for provider specs (cf. implementation.md
+# Sprint 1: "local stub HTTP server (stdlib HTTP::Server) so as not to
+# depend on a third-party shard at runtime").
 #
-# Compte les connexions (adresses distantes uniques) et les requêtes, et
-# capture la dernière requête reçue pour les assertions.
+# Counts connections (unique remote addresses) and requests, and
+# captures the last request received for assertions.
 class StubLLMServer
   getter request_count = 0
   property last_body : String = ""
   property last_authorization : String = ""
   property last_path : String = ""
   property last_headers : HTTP::Headers = HTTP::Headers.new
-  # Historique de TOUS les corps de requête (assertions sur les lots).
+  # History of ALL request bodies (assertions on batches).
   getter bodies = [] of String
 
   @handler : HTTP::Server::Context -> Nil
@@ -39,7 +39,7 @@ class StubLLMServer
     self
   end
 
-  # URL de base (avec préfixe éventuel, ex. "/v1").
+  # Base URL (with optional prefix, e.g. "/v1").
   def base_url(prefix : String = "") : String
     "http://127.0.0.1:#{@port}#{prefix}"
   end
@@ -64,20 +64,20 @@ class StubLLMServer
   end
 end
 
-# Fabrique une réponse de completion OpenAI non streamante.
-def openai_completion(content : String = "Salut !") : String
+# Builds a non-streaming OpenAI completion response.
+def openai_completion(content : String = "Hello!") : String
   {
     "choices" => [{"message" => {"role" => "assistant", "content" => content}}],
     "usage"   => {"prompt_tokens" => 10, "completion_tokens" => 5, "total_tokens" => 15},
   }.to_json
 end
 
-# Fabrique un événement SSE OpenAI (delta de chat completion).
+# Builds an OpenAI SSE event (chat completion delta).
 def openai_sse_event(delta : Hash) : String
   "data: #{({"choices" => [{"delta" => delta}]}).to_json}\n\n"
 end
 
-# Fabrique une réponse de completion OpenAI avec tool_calls.
+# Builds an OpenAI completion response with tool_calls.
 def openai_tool_completion : String
   {
     "choices" => [{
@@ -95,20 +95,20 @@ def openai_tool_completion : String
   }.to_json
 end
 
-# Fabrique une réponse Anthropic non streamante.
-def anthropic_completion(content : String = "Salut !") : String
+# Builds a non-streaming Anthropic response.
+def anthropic_completion(content : String = "Hello!") : String
   {
     "content" => [{"type" => "text", "text" => content}],
     "usage"   => {"input_tokens" => 10, "output_tokens" => 5},
   }.to_json
 end
 
-# Fabrique un événement SSE Anthropic.
+# Builds an Anthropic SSE event.
 def anthropic_sse_event(event : Hash) : String
   "data: #{event.to_json}\n\n"
 end
 
-# Outil factice partagé pour tester l'injection de schémas.
+# Shared dummy tool for testing schema injection.
 module LangChain::Providers
   class EchoTool < Core::Tool
     def name : String
@@ -116,7 +116,7 @@ module LangChain::Providers
     end
 
     def description : String
-      "Renvoie l'argument tel quel."
+      "Returns the argument as-is."
     end
 
     def parameters_schema : JSON::Any

@@ -1,9 +1,9 @@
 module LangChain::Providers
-  # Modèle de chat pour tout endpoint compatible OpenAI
+  # Chat model for any endpoint compatible with OpenAI
   # (`POST {base_url}/chat/completions`).
   #
-  # Couvre OpenAI, DeepSeek, Groq, vLLM et Ollama `/v1` par simple changement
-  # de `base_url`. OpenRouter :
+  # Covers OpenAI, DeepSeek, Groq, vLLM and Ollama `/v1` by simply changing
+  # `base_url`. OpenRouter:
   #
   # ```
   # OpenAICompatibleChatModel.new("anthropic/claude-…",
@@ -11,14 +11,14 @@ module LangChain::Providers
   #   api_key: ENV["OPENROUTER_API_KEY"])
   # ```
   #
-  # `temperature` (comme `max_tokens`, `top_p`, `stop`) n'est envoyé que
-  # s'il est défini : les modèles de raisonnement (OpenAI o-series, gpt-5)
-  # rejettent toute température ≠ défaut — `nil` laisse le défaut de l'API.
+  # `temperature` (like `max_tokens`, `top_p`, `stop`) is only sent
+  # if set: reasoning models (OpenAI o-series, gpt-5)
+  # reject any temperature ≠ default — `nil` leaves the API default.
   #
-  # `stream_usage` (défaut `true`) demande la consommation de tokens en fin
-  # de flux (`stream_options.include_usage`) : l'`AIMessage` retourné par
-  # `stream` porte alors `usage`. À désactiver pour un endpoint compatible
-  # qui refuserait `stream_options`.
+  # `stream_usage` (default `true`) requests token consumption at the end
+  # of the stream (`stream_options.include_usage`): the `AIMessage` returned by
+  # `stream` then carries `usage`. Disable this for a compatible endpoint
+  # that would refuse `stream_options`.
   class OpenAICompatibleChatModel < Core::BaseChatModel
     property model : String
     property temperature : Float64?
@@ -32,8 +32,8 @@ module LangChain::Providers
 
     getter base_url : String
     getter client : OpenAICompatible::Client
-    # Revue : capturé à la construction par le client (une mutation post-init
-    # ne se propagerait pas) — getter seul, paramètre du constructeur.
+    # Review: captured at construction by the client (a post-init mutation
+    # would not propagate) — getter only, constructor parameter.
     getter max_retries : Int32
 
     def initialize(
@@ -54,12 +54,12 @@ module LangChain::Providers
       )
     end
 
-    # Retourne une copie liée aux outils donnés (le modèle d'origine est inchangé).
-    # Normalise en Array(Core::Tool) : `bind_tools([MyTool.new])` passe un
-    # Array du sous-type (générics invariants).
+    # Returns a copy bound to the given tools (the original model is unchanged).
+    # Normalizes to Array(Core::Tool): `bind_tools([MyTool.new])` passes an
+    # Array of the subtype (invariant generics).
     #
-    # `tool_choice` contrôle la politique d'appel (cf. `Core::ToolChoice`) ;
-    # `nil` laisse le défaut de l'API (le modèle décide).
+    # `tool_choice` controls the calling policy (see `Core::ToolChoice`);
+    # `nil` leaves the API default (the model decides).
     def bind_tools(tools : Array(Core::Tool), tool_choice : Core::ToolChoice? = nil) : Core::BaseChatModel
       clone_model = self.dup
       clone_model.bound_tools = tools.map(&.as(Core::Tool))
@@ -67,16 +67,16 @@ module LangChain::Providers
       clone_model
     end
 
-    # Contrainte de sortie : `json_object` (JSON mode) ou `json_schema`
-    # (Structured Outputs, strictifié automatiquement si `strict`).
-    # NB (JSON mode) : le mot « JSON » doit figurer dans les messages.
+    # Output constraint: `json_object` (JSON mode) or `json_schema`
+    # (Structured Outputs, automatically strictified if `strict`).
+    # NB (JSON mode): the word "JSON" must appear in the messages.
     def with_response_format(format : Core::ResponseFormat) : Core::BaseChatModel
       clone_model = self.dup
       clone_model.response_format = format
       clone_model
     end
 
-    # --- Contrat LCEL (cf. BaseChatModel) ---
+    # --- LCEL contract (see BaseChatModel) ---
 
     def invoke(input : Core::PromptValue, config : Core::RunnableConfig? = nil) : Core::AIMessage
       payload = build_payload(input.to_messages, stream: false)
@@ -85,10 +85,10 @@ module LangChain::Providers
       parse_chat_response(response.body)
     end
 
-    # --- Streaming : texte ET tool_calls (fusion par index) ---
+    # --- Streaming: text AND tool_calls (merged by index) ---
     #
-    # Les `id`/`name` n'arrivent que sur le premier fragment de chaque appel
-    # d'outil ; les arguments sont concaténés fragment par fragment.
+    # `id`/`name` only arrive on the first fragment of each tool
+    # call; arguments are concatenated fragment by fragment.
 
     def stream(messages : Array(Core::Message), config : Core::RunnableConfig? = nil,
                &block : Core::AIMessageChunk ->) : Core::AIMessage
@@ -101,10 +101,10 @@ module LangChain::Providers
         timeout: config.try(&.timeout)) do |response|
         SSEReader.each_event(response.body_io) do |event_json|
           event = JSON.parse(event_json)
-          # Erreur signalée en cours de flux : jamais de réponse tronquée
-          # présentée comme un succès.
+          # Error reported mid-stream: never present a truncated response
+          # as a success.
           StreamErrors.raise_if_error!(event)
-          # `include_usage` : dernier événement, `choices` vide.
+          # `include_usage`: last event, empty `choices`.
           if raw_usage = event["usage"]?
             usage = parse_usage(raw_usage) if raw_usage.as_h?
           end
@@ -121,7 +121,7 @@ module LangChain::Providers
           if tool_calls = delta["tool_calls"]?.try(&.as_a?)
             chunks = Array(Core::ToolCallChunk).new
             tool_calls.each_with_index do |tc, position|
-              # `index` absent (certains endpoints compatibles) : position.
+              # `index` absent (some compatible endpoints): position.
               index = tc["index"]?.try(&.as_i?) || position
               function = tc["function"]?
               id = tc["id"]?.try(&.as_s?)
@@ -144,14 +144,14 @@ module LangChain::Providers
       Core::AIMessage.new(full_content.to_s, tool_calls.empty? ? nil : tool_calls, usage)
     end
 
-    # Clé du plafond de tokens générés. Les endpoints compatibles attendent
-    # `max_tokens` ; `OpenAIChatModel` surcharge en `max_completion_tokens`
-    # (`max_tokens` est déprécié et refusé par les modèles de raisonnement).
+    # Key for the generated-tokens cap. Compatible endpoints expect
+    # `max_tokens`; `OpenAIChatModel` overrides to `max_completion_tokens`
+    # (`max_tokens` is deprecated and refused by reasoning models).
     protected def max_tokens_key : String
       "max_tokens"
     end
 
-    # --- Construction du payload ---
+    # --- Payload construction ---
 
     private def build_payload(messages : Array(Core::Message), stream : Bool) : Hash(String, JSON::Any)
       payload = Hash(String, JSON::Any).new
@@ -164,8 +164,8 @@ module LangChain::Providers
         payload["temperature"] = JSON::Any.new(temperature)
       end
       payload["messages"] = JSON::Any.new(messages.map { |m| serialize_message(m) })
-      # Garde via variable locale : `... if @ivar` seul ne rétrécit pas le
-      # type nilable dans l'expression (constaté à la compilation).
+      # Guard via a local variable: `... if @ivar` alone does not narrow the
+      # nilable type in the expression (observed at compile time).
       if max_tokens = @max_tokens
         payload[max_tokens_key] = JSON::Any.new(max_tokens)
       end
@@ -175,26 +175,26 @@ module LangChain::Providers
       if stop = @stop
         payload["stop"] = JSON::Any.new(stop.map { |s| JSON::Any.new(s) })
       end
-      # Liste vide (agent sans outils, serveur MCP vide) : `"tools": []` est
-      # rejeté par l'API — rien n'est émis, l'appel devient un chat simple.
+      # Empty list (agent without tools, empty MCP server): `"tools": []` is
+      # rejected by the API — nothing is emitted, the call becomes a plain chat.
       if (tools = @bound_tools) && !tools.empty?
         payload["tools"] = JSON::Any.new(tools.map { |t| JSON.parse(t.to_openai_schema.to_json) })
         if choice = @tool_choice
           payload["tool_choice"] = serialize_tool_choice(choice, tools)
-          # OpenAI : paramètre TOP-LEVEL (pas imbriqué dans tool_choice).
-          # Émis seulement si un choix est exprimé — cf. Core::ToolChoice.
+          # OpenAI: TOP-LEVEL parameter (not nested in tool_choice).
+          # Only emitted if a choice is expressed — see Core::ToolChoice.
           if choice.disable_parallel_tool_use
             payload["parallel_tool_calls"] = JSON::Any.new(false)
           end
         end
       elsif (choice = @tool_choice) && !choice.none?
         raise ArgumentError.new(
-          "tool_choice exige des outils liés : passez-les à bind_tools(tools, tool_choice)")
+          "tool_choice requires bound tools: pass them to bind_tools(tools, tool_choice)")
       end
       if format = @response_format
         case format.kind
         in .text?
-          # pas de contrainte
+          # no constraint
         in .json_object?
           payload["response_format"] = JSON::Any.new({
             "type" => JSON::Any.new("json_object"),
@@ -214,9 +214,9 @@ module LangChain::Providers
       payload
     end
 
-    # Format OpenAI « Tools » : "auto" / "none" / "required", ou fonction
-    # précise forcée. Valide au passage qu'un outil forcé est bien lié —
-    # l'API répondrait sinon par un 400 peu lisible.
+    # OpenAI "Tools" format: "auto" / "none" / "required", or a specific
+    # forced function. Validates in passing that a forced tool is indeed bound —
+    # the API would otherwise respond with an unreadable 400.
     private def serialize_tool_choice(choice : Core::ToolChoice, tools : Array(Core::Tool)) : JSON::Any
       case choice.kind
       in .auto?
@@ -229,13 +229,13 @@ module LangChain::Providers
         name = choice.tool_name.not_nil!
         unless tools.any? { |tool| tool.name == name }
           raise ArgumentError.new(
-            "tool_choice force l'outil '#{name}' mais il n'est pas lié (bind_tools)")
+            "tool_choice forces tool '#{name}' but it is not bound (bind_tools)")
         end
         JSON.parse(%({"type": "function", "function": {"name": #{name.to_json}}}))
       end
     end
 
-    # Sérialise un Message vers le format OpenAI (dispatch sur le type dynamique).
+    # Serializes a Message to the OpenAI format (dispatch on dynamic type).
     private def serialize_message(message : Core::Message) : JSON::Any
       base = {
         "role"    => JSON::Any.new(message.role.to_s),
@@ -254,31 +254,31 @@ module LangChain::Providers
       JSON::Any.new(base)
     end
 
-    # --- Parsing des réponses ---
+    # --- Response parsing ---
 
-    # Défensif : un statut 2xx ne garantit pas un corps OpenAI valide (proxys,
-    # passerelles d'entreprise, ...). Toute structure inattendue est
-    # normalisée en `Errors::MalformedResponseError` plutôt qu'en
-    # `KeyError`/`TypeCastError` bruts.
+    # Defensive: a 2xx status does not guarantee a valid OpenAI body (proxies,
+    # enterprise gateways, ...). Any unexpected structure is
+    # normalized to `Errors::MalformedResponseError` rather than a
+    # raw `KeyError`/`TypeCastError`.
     private def parse_chat_response(body : String) : Core::AIMessage
       begin
         data = JSON.parse(body)
       rescue ex : JSON::ParseException
-        raise Errors::MalformedResponseError.new("Corps de réponse non JSON", body)
+        raise Errors::MalformedResponseError.new("Response body is not JSON", body)
       end
       message = data["choices"]?.try(&.as_a?).try(&.first?).try(&.["message"]?)
       unless message
-        raise Errors::MalformedResponseError.new("Réponse sans choices[0].message", body)
+        raise Errors::MalformedResponseError.new("Response without choices[0].message", body)
       end
       content = message["content"]?.try(&.as_s?) || ""
       tool_calls = message["tool_calls"]?.try(&.as_a?).try &.map do |tc|
         id = tc["id"]?.try(&.as_s?)
         name = tc["function"]?.try(&.["name"]?).try(&.as_s?)
         unless id && name
-          raise Errors::MalformedResponseError.new("tool_call sans id ou function.name", body)
+          raise Errors::MalformedResponseError.new("tool_call without id or function.name", body)
         end
-        # Arguments vides (`""`, outil sans paramètre) → `"{}"`, comme le
-        # chemin streaming : `from_json("")` échouerait.
+        # Empty arguments (`""`, tool without parameters) → `"{}"`, as in the
+        # streaming path: `from_json("")` would fail.
         arguments = tc["function"]["arguments"]?.try(&.as_s?)
         Core::ToolCall.new(
           id: id,

@@ -1,7 +1,7 @@
 # Tutorial 3 — Typed LCEL chains (`prompt | model | parser`)
 
 > **Goal**: compose a pipeline verified **at compile time**.
-> **Reference file**: [`examples/03_lcel_chain.cr`](examples/03_lcel_chain.cr)
+> **Reference file**: [`examples/03_lcel_chain.cr`](../../examples/03_lcel_chain.cr)
 > **Prerequisites**: Tutorials 1 and 2. An `OPENAI_API_KEY` for live calls — chain validation itself is immediate and offline.
 
 ```bash
@@ -32,7 +32,10 @@ prompt = LangChain::Core::PromptTemplate.from_template(
   "Translate the following expression into Spanish, Italian and Japanese: {expression}"
 )
 
-model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: api_key)
+model = LangChain::Providers::OpenAIChatModel.new(
+  "gpt-4o-mini",
+  api_key: ENV["OPENAI_API_KEY"]? || "dummy"
+)
 parser = LangChain::Core::StringOutputParser.new
 
 chain = prompt | model | parser
@@ -53,7 +56,7 @@ chain = prompt | model | parser
 Invocation:
 
 ```crystal
-result = chain.invoke({"expression" => "Hello world"})
+result = chain.invoke({"expression" => "Hello everyone"})
 ```
 
 The input is the prompt's `Hash` — the whole chain's typing flows from there.
@@ -137,4 +140,4 @@ otherwise).
 - Try swapping two links: `model | prompt` does not compile — exactly the
   safety net you want.
 
-**Previous**: [Tutorial 2](tutorial_02_en.md) · **Next**: [Tutorial 4 — Structured Output](tutorial_04_en.md)
+**Previous**: [Tutorial 2](tutorial_02.md) · **Next**: [Tutorial 4 — Structured Output](tutorial_04.md)

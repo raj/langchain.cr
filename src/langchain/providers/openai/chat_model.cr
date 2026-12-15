@@ -1,10 +1,10 @@
 module LangChain::Providers
-  # Modèle OpenAI officiel (endpoint par défaut `api.openai.com`).
-  # Voir `OpenAICompatibleChatModel` pour les options.
+  # Official OpenAI model (default endpoint `api.openai.com`).
+  # See `OpenAICompatibleChatModel` for the options.
   #
-  # Différence : le plafond de génération est envoyé en
-  # `max_completion_tokens` (`max_tokens` est déprécié par OpenAI et refusé
-  # par les modèles de raisonnement o-series / gpt-5).
+  # Difference: the generation cap is sent as
+  # `max_completion_tokens` (`max_tokens` is deprecated by OpenAI and refused
+  # by o-series / gpt-5 reasoning models).
   class OpenAIChatModel < OpenAICompatibleChatModel
     protected def max_tokens_key : String
       "max_completion_tokens"

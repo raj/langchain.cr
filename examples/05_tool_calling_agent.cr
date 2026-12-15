@@ -1,6 +1,6 @@
 require "../src/langchain"
 
-# Exemple 5 : Agent autonome ReAct avec Tool Calling et mémoire de conversation.
+# Example 5: Autonomous ReAct agent with Tool Calling and conversation memory.
 
 struct ConversionArgs
   include JSON::Serializable
@@ -17,18 +17,18 @@ class CurrencyConverterTool < LangChain::Core::TypedTool(ConversionArgs)
   end
 
   def description : String
-    "Convertit un montant entre deux devises (EUR, USD, JPY, GBP)."
+    "Converts an amount between two currencies (EUR, USD, JPY, GBP)."
   end
 
   def execute(args : ConversionArgs) : String
-    # Taux simulés
+    # Simulated rates
     rate = case {args.from.upcase, args.to.upcase}
            when {"EUR", "USD"} then 1.08
            when {"USD", "EUR"} then 0.92
            else                     1.0
            end
     converted = (args.amount * rate).round(2)
-    "#{args.amount} #{args.from} équivaut à #{converted} #{args.to}"
+    "#{args.amount} #{args.from} is equivalent to #{converted} #{args.to}"
   end
 end
 
@@ -47,14 +47,14 @@ agent = LangChain::Agents::ToolCallingAgent.new(
   history: memory
 )
 
-puts "== Agent ReAct configuré =="
-puts "Outils disponibles : #{tools.tools.keys.join(", ")}"
-puts "Mémoire            : #{memory.class} (k=#{memory.k})"
+puts "== ReAct agent configured =="
+puts "Available tools : #{tools.tools.keys.join(", ")}"
+puts "Memory          : #{memory.class} (k=#{memory.k})"
 
 if ENV["OPENAI_API_KEY"]?
-  reponse = agent.run("Combien font 150 EUR en USD ?")
-  puts "\nRéponse de l'agent :"
-  puts reponse.content
+  response = agent.run("How much is 150 EUR in USD?")
+  puts "\nAgent response:"
+  puts response.content
 else
-  puts "\n[Mode démo sans clé API] L'agent autonome est prêt à exécuter la boucle ReAct."
+  puts "\n[Demo mode without an API key] The autonomous agent is ready to run the ReAct loop."
 end

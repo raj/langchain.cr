@@ -1,16 +1,16 @@
 module LangChain::RAG
-  # Raccordement du magasin vectoriel au moteur LCEL :
-  # implémente `Runnable(String, Array(Document))` pour s'insérer naturellement
-  # en tête d'une chaîne de Retrieval Augmented Generation (RAG).
+  # Connecting the vector store to the LCEL engine:
+  # implements `Runnable(String, Array(Document))` to fit naturally
+  # at the head of a Retrieval Augmented Generation (RAG) chain.
   #
   # ```
   # retriever = store.as_retriever(k: 2)
   # chain = retriever | format_docs | prompt | model | parser
   # ```
   #
-  # Filtre de métadonnées optionnel, construit avec des `JSON::Any` :
-  # `{"source" => JSON::Any.new("doc_a")}` — seuls les documents dont les
-  # métadonnées contiennent toutes les paires du filtre sont retenus.
+  # Optional metadata filter, built with `JSON::Any` values:
+  # `{"source" => JSON::Any.new("doc_a")}` — only documents whose
+  # metadata contains all the filter pairs are retained.
   class VectorRetriever
     include Core::Runnable(String, Array(Core::Document))
 

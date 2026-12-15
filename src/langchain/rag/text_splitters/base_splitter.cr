@@ -1,13 +1,13 @@
 module LangChain::RAG
-  # Classe de base pour tous les découpeurs de texte (text splitters).
-  # Gère le découpage de documents (`Core::Document`) ou de chaînes brutes,
-  # avec respect de `chunk_size` et `chunk_overlap`.
+  # Base class for all text splitters.
+  # Handles splitting documents (`Core::Document`) or raw strings,
+  # respecting `chunk_size` and `chunk_overlap`.
   #
-  # `keep_separator` (cf. LangChain.py) : le séparateur est CONSERVÉ en
-  # tête du segment qui le suit au lieu d'être supprimé — indispensable
-  # quand il porte du sens (`"\n# "` d'un titre Markdown : un chunk
-  # commençant à un titre garde son `# `). Les segments sont alors
-  # refusionnés sans séparateur additionnel.
+  # `keep_separator` (cf. LangChain.py): the separator is KEPT at the
+  # head of the segment that follows it instead of being removed — essential
+  # when it carries meaning (`"\n# "` of a Markdown heading: a chunk
+  # starting at a heading keeps its `# `). Segments are then
+  # re-merged without an additional separator.
   abstract class TextSplitter
     getter chunk_size : Int32
     getter chunk_overlap : Int32
@@ -22,19 +22,19 @@ module LangChain::RAG
     )
       if @chunk_overlap >= @chunk_size
         raise ArgumentError.new(
-          "chunk_overlap (#{@chunk_overlap}) doit être strictement inférieur à chunk_size (#{@chunk_size})"
+          "chunk_overlap (#{@chunk_overlap}) must be strictly less than chunk_size (#{@chunk_size})"
         )
       end
     end
 
-    # Découpe une chaîne en liste de segments.
+    # Splits a string into a list of segments.
     abstract def split_text(text : String) : Array(String)
 
-    # Découpe une liste de documents en préservant leurs métadonnées.
+    # Splits a list of documents while preserving their metadata.
     #
-    # Identifiants : chaque chunk d'un document identifié reçoit un id
-    # UNIQUE dérivé (`"<id>:<rang>"`) — un même id partagé par tous les
-    # chunks ferait s'écraser les entrées d'un store indexé par id.
+    # Identifiers: each chunk of an identified document receives a UNIQUE
+    # derived id (`"<id>:<rank>"`) — sharing a single id across all
+    # chunks would cause entries in an id-indexed store to overwrite each other.
     def split_documents(docs : Array(Core::Document)) : Array(Core::Document)
       chunks = Array(Core::Document).new
       docs.each do |doc|
@@ -46,7 +46,7 @@ module LangChain::RAG
       chunks
     end
 
-    # Crée une liste de `Core::Document` à partir de textes bruts.
+    # Creates a list of `Core::Document`s from raw texts.
     def create_documents(
       texts : Array(String),
       metadatas : Array(Hash(String, JSON::Any))? = nil,
@@ -61,9 +61,9 @@ module LangChain::RAG
       docs
     end
 
-    # Découpe `text` sur `separator` (caractère par caractère si vide).
-    # Avec `keep_separator`, le séparateur est rattaché au DÉBUT du segment
-    # suivant. Les segments vides sont écartés.
+    # Splits `text` on `separator` (character by character if empty).
+    # With `keep_separator`, the separator is attached to the START of the
+    # following segment. Empty segments are discarded.
     protected def split_on(text : String, separator : String) : Array(String)
       return text.chars.map(&.to_s) if separator.empty?
       parts = text.split(separator)
@@ -73,14 +73,14 @@ module LangChain::RAG
       parts.reject(&.empty?)
     end
 
-    # Séparateur de refusion : vide si le séparateur est déjà conservé
-    # dans les segments.
+    # Re-merge separator: empty if the separator is already kept
+    # in the segments.
     protected def merge_separator(separator : String) : String
       @keep_separator ? "" : separator
     end
 
-    # Fusionne des petits segments élémentaires en morceaux d'au plus `chunk_size`
-    # avec préservation d'un chevauchement (`chunk_overlap`).
+    # Merges small elementary segments into pieces of at most `chunk_size`
+    # while preserving an overlap (`chunk_overlap`).
     protected def merge_splits(splits : Array(String), separator : String) : Array(String)
       docs = [] of String
       current_doc = [] of String

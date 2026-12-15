@@ -1,28 +1,28 @@
 module LangChain::Providers
-  # Refusion des fragments d'appels d'outils reçus en streaming, partagée par
-  # les providers OpenAI-compatibles et Anthropic.
+  # Reassembly of streamed tool-call fragments, shared by
+  # OpenAI-compatible and Anthropic providers.
   #
-  # Les `id`/`name` d'un appel n'arrivent que sur le premier fragment de son
-  # index ; les arguments se concatènent fragment après fragment. À l'issue
-  # du flux, `to_tool_calls` reconstruit les appels complets triés par index.
+  # A call's `id`/`name` only arrive on the first fragment of its
+  # index; arguments are concatenated fragment after fragment. At the end
+  # of the stream, `to_tool_calls` rebuilds the complete calls sorted by index.
   #
-  # Certains fournisseurs (Ollama, vLLM) n'émettent AUCUN fragment
-  # d'arguments : leurs appels reçoivent alors `"{}"` par défaut.
+  # Some providers (Ollama, vLLM) emit NO argument
+  # fragments at all: their calls then receive `"{}"` by default.
   class StreamingToolCallAccumulator
     @ids = Hash(Int32, String).new
     @names = Hash(Int32, String).new
     @args = Hash(Int32, String::Builder).new
 
-    # Déclare le début d'un appel d'outil (id et name connus — format
-    # Anthropic `content_block_start` de type `tool_use`).
+    # Declares the start of a tool call (id and name known — Anthropic format
+    # `content_block_start` of type `tool_use`).
     def start(index : Int32, id : String, name : String) : Nil
       @ids[index] = id
       @names[index] = name
       @args[index] ||= String::Builder.new
     end
 
-    # Met à jour sélectivement un fragment (format OpenAI : chaque champ
-    # est optionnel, `id`/`name` seulement sur le premier fragment).
+    # Selectively updates from a fragment (OpenAI format: each field
+    # is optional, `id`/`name` only on the first fragment).
     def update(index : Int32, id : String?, name : String?, arguments_delta : String?) : Nil
       @ids[index] = id if id
       @names[index] = name if name
@@ -33,7 +33,7 @@ module LangChain::Providers
       end
     end
 
-    # Concatène un fragment d'arguments pour un appel déjà déclaré.
+    # Concatenates an arguments fragment for an already-declared call.
     def append_arguments(index : Int32, arguments_delta : String) : Nil
       (@args[index] ||= String::Builder.new) << arguments_delta
     end
@@ -50,17 +50,17 @@ module LangChain::Providers
       @ids.empty? && @names.empty? && @args.empty?
     end
 
-    # Appels complets triés par index (arguments `"{}"` si jamais fragmentés).
-    # Un appel SANS nom est inexploitable : `MalformedResponseError` (et non
-    # une `KeyError` brute) ; un id manquant — certains endpoints
-    # compatibles l'omettent — est synthétisé (`call_<index>`).
+    # Complete calls sorted by index (arguments `"{}"` if never fragmented).
+    # A call WITHOUT a name is unusable: `MalformedResponseError` (rather than
+    # a raw `KeyError`); a missing id — some compatible endpoints
+    # omit it — is synthesized (`call_<index>`).
     def to_tool_calls : Array(Core::ToolCall)
       indexes = (@ids.keys + @names.keys + @args.keys).uniq.sort
       indexes.map do |index|
         name = @names[index]?
         unless name
           raise Errors::MalformedResponseError.new(
-            "tool_call streamé sans function.name (index #{index})", "")
+            "streamed tool_call without function.name (index #{index})", "")
         end
         Core::ToolCall.new(@ids[index]? || "call_#{index}", name, final_arguments(@args[index]?))
       end

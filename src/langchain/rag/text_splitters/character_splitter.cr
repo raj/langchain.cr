@@ -1,5 +1,5 @@
 module LangChain::RAG
-  # Découpeur de texte fondé sur un séparateur unique fixe (défaut : `"\n\n"`).
+  # Text splitter based on a single fixed separator (default: `"\n\n"`).
   class CharacterTextSplitter < TextSplitter
     getter separator : String
 

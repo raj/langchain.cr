@@ -1,7 +1,7 @@
 # Tutorial 7 — Full RAG pipeline (in-memory)
 
 > **Goal**: make the model answer from **your** documents.
-> **Reference file**: [`examples/07_rag_in_memory.cr`](examples/07_rag_in_memory.cr)
+> **Reference file**: [`examples/07_rag_in_memory.cr`](../../examples/07_rag_in_memory.cr)
 > **Prerequisites**: Tutorials 3 and 6. **The example runs offline** (dummy embeddings included).
 
 ```bash
@@ -143,7 +143,7 @@ chain itself.
 == 1. Splitting the source text ==
 3 chunks created with chunk_size=120 and chunk_overlap=20.
 
-== 2. Indexing into the in-memory VectorStore ==
+== 2. Indexing in the in-memory VectorStore ==
 3 entries indexed.
 
 == 3. Semantic search via the LCEL Retriever ==
@@ -156,8 +156,9 @@ Crystal is a general-purpose programming language...
 - **`InMemoryVectorStore`**: exact cosine search — fine up to a few tens of
   thousands of vectors; persistent indexes (SQLite, pgvector) are future
   work for larger corpora.
-- **Metadata**: `Document.new(content, {"source" => ...})` then filter
-  after retrieval.
+- **Metadata**: `Document.new(content, {"source" => ...})` then filter at
+  ingestion via `as_retriever(filter:)` — the pre-filtering happens before
+  embedding (see §4).
 - **`add_texts`** / `store.clear`: incremental indexing.
 
-**Previous**: [Tutorial 6](tutorial_06_en.md) · **Next**: [Tutorial 8 — MCP](tutorial_08_en.md)
+**Previous**: [Tutorial 6](tutorial_06.md) · **Next**: [Tutorial 8 — MCP](tutorial_08.md)

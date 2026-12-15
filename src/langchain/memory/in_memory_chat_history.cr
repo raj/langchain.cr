@@ -1,5 +1,5 @@
 module LangChain::Memory
-  # Historique de conversation complet stocké en mémoire vive.
+  # Full conversation history stored in memory.
   class InMemoryChatHistory < BaseChatHistory
     getter messages : Array(Core::Message) = Array(Core::Message).new
 

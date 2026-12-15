@@ -1,7 +1,7 @@
 require "../spec_helper"
 require "../support/scripted_chat_model"
 
-# Middleware espion pour valider l'interception de chaque tour
+# Spy middleware to validate interception of each turn
 class SpyMiddleware < LangChain::Agents::AgentMiddleware
   getter before_count = 0
   getter after_count = 0
@@ -29,8 +29,8 @@ struct WeatherArgs
   getter city : String
 end
 
-# Modèle scripté streemant : chaque tour = deltas de texte + (tool_calls OU réponse finale).
-# `invoke` et `stream` consomment la même séquence de steps ; `stream` yield les deltas.
+# Streaming scripted model: each turn = text deltas + (tool_calls OR final answer).
+# `invoke` and `stream` consume the same sequence of steps; `stream` yields the deltas.
 class ScriptedStreamAgentModel < LangChain::Core::BaseChatModel
   property steps = [] of Tuple(Array(String), Array(LangChain::Core::ToolCall)?)
   property calls = [] of Array(LangChain::Core::Message)
@@ -61,13 +61,13 @@ class ScriptedStreamAgentModel < LangChain::Core::BaseChatModel
   end
 end
 
-# ToolMessages de la conversation transmise au modèle (NB : `calls` référence
-# le tableau d'état de l'agent — on lit la conversation finale).
+# ToolMessages from the conversation passed to the model (NB: `calls` references
+# the agent's state array — we read the final conversation).
 def tool_messages(model : ScriptedChatModel) : Array(LangChain::Core::ToolMessage)
   model.calls.last.compact_map(&.as?(LangChain::Core::ToolMessage))
 end
 
-# Modèle streamant qui trace la config reçue par `stream`.
+# Streaming model that records the config received by `stream`.
 class RecordingStreamModel < LangChain::Core::BaseChatModel
   property received_config : LangChain::Core::RunnableConfig? = nil
 
@@ -87,7 +87,7 @@ class RecordingStreamModel < LangChain::Core::BaseChatModel
   end
 end
 
-# Historique qui trace les ajouts groupés (un tableau de contenus par appel).
+# History that records batched additions (an array of contents per call).
 class BatchRecordingHistory < LangChain::Memory::InMemoryChatHistory
   getter batches = [] of Array(String)
 
@@ -99,20 +99,20 @@ end
 
 module LangChain::Agents
   describe ToolCallingAgent do
-    it "résout un problème multi-étapes impliquant 2 outils successifs sans intervention humaine" do
-      # Définition des outils
+    it "solves a multi-step problem involving 2 successive tools without human intervention" do
+      # Tool definitions
       registry = Core::ToolRegistry.new
-      registry.register(Core::TypedLambdaTool(LocationArgs).new("get_user_location", "Localise l'utilisateur") do |args|
-        args.user == "alice" ? "Paris" : "Inconnu"
+      registry.register(Core::TypedLambdaTool(LocationArgs).new("get_user_location", "Locates the user") do |args|
+        args.user == "alice" ? "Paris" : "Unknown"
       end)
-      registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo pour une ville") do |args|
-        "18°C ensoleillé à #{args.city}"
+      registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Weather for a city") do |args|
+        "18°C and sunny in #{args.city}"
       end)
 
-      # Préparation du modèle scripté :
-      # Tour 1: Appel de get_user_location
-      # Tour 2: Appel de get_weather avec la ville obtenue
-      # Tour 3: Réponse finale
+      # Scripted model setup:
+      # Turn 1: Call to get_user_location
+      # Turn 2: Call to get_weather with the city obtained
+      # Turn 3: Final answer
       step1 = Core::AIMessage.new(
         "",
         tool_calls: [Core::ToolCall.new(
@@ -131,7 +131,7 @@ module LangChain::Agents
         )]
       )
 
-      step3 = Core::AIMessage.new("Il fait 18°C ensoleillé à Paris chez Alice.")
+      step3 = Core::AIMessage.new("It is 18°C and sunny in Paris at Alice's.")
 
       model = ScriptedChatModel.new([step1, step2, step3])
       middleware = SpyMiddleware.new
@@ -143,18 +143,18 @@ module LangChain::Agents
         max_iterations: 5
       )
 
-      final_answer = agent.run("Quel temps fait-il chez Alice ?", system_prompt: "Tu es utile.")
+      final_answer = agent.run("What is the weather like at Alice's?", system_prompt: "You are helpful.")
 
-      final_answer.content.should eq("Il fait 18°C ensoleillé à Paris chez Alice.")
+      final_answer.content.should eq("It is 18°C and sunny in Paris at Alice's.")
       middleware.before_count.should eq(3)
       middleware.after_count.should eq(3)
     end
 
-    it "arrête l'exécution et lève AgentMaxIterationsError si max_iterations est dépassé" do
+    it "stops execution and raises AgentMaxIterationsError if max_iterations is exceeded" do
       registry = Core::ToolRegistry.new
-      registry.register(Core::LambdaTool.new("loop_tool", "Outil en boucle") { "ok" })
+      registry.register(Core::LambdaTool.new("loop_tool", "Looping tool") { "ok" })
 
-      # Modèle qui génère indéfiniment un tool call
+      # Model that indefinitely generates a tool call
       infinite_tool_call = -> {
         Core::AIMessage.new(
           "",
@@ -175,63 +175,63 @@ module LangChain::Agents
         max_iterations: 3
       )
 
-      expect_raises(Errors::AgentMaxIterationsError, /Nombre d'itérations maximum atteint \(3\)/) do
-        agent.run("Boucle infinie")
+      expect_raises(Errors::AgentMaxIterationsError, /Maximum number of iterations reached \(3\)/) do
+        agent.run("Infinite loop")
       end
     end
 
-    it "persiste la paire question/réponse en UN appel (jamais de question orpheline)" do
-      # Revue : deux add_message = deux réécritures FileChatHistory — un
-      # échec entre les deux laissait la question sans sa réponse.
+    it "persists the question/answer pair in ONE call (never an orphan question)" do
+      # Review: two add_message calls = two FileChatHistory rewrites — a
+      # failure in between left the question without its answer.
       history = BatchRecordingHistory.new
-      model = ScriptedChatModel.new([Core::AIMessage.new("Bonjour !")])
-      ToolCallingAgent.new(model: model, tools: Core::ToolRegistry.new, history: history).run("Salut")
+      model = ScriptedChatModel.new([Core::AIMessage.new("Hello!")])
+      ToolCallingAgent.new(model: model, tools: Core::ToolRegistry.new, history: history).run("Hi")
 
-      history.batches.should eq([["Salut", "Bonjour !"]])
-      history.messages.map(&.content).should eq(["Salut", "Bonjour !"])
+      history.batches.should eq([["Hi", "Hello!"]])
+      history.messages.map(&.content).should eq(["Hi", "Hello!"])
     end
 
-    it "restitue le contexte d'un tour précédent lorsqu'une mémoire est configurée" do
+    it "restores the context of a previous turn when memory is configured" do
       registry = Core::ToolRegistry.new
       history = Memory::InMemoryChatHistory.new
 
-      # Tour 1
-      model1 = ScriptedChatModel.new([Core::AIMessage.new("Enchanté Bob !")])
+      # Turn 1
+      model1 = ScriptedChatModel.new([Core::AIMessage.new("Nice to meet you, Bob!")])
       agent1 = ToolCallingAgent.new(model: model1, tools: registry, history: history)
-      agent1.run("Je m'appelle Bob")
+      agent1.run("My name is Bob")
 
       history.messages.size.should eq(2)
-      history.messages[0].content.should eq("Je m'appelle Bob")
-      history.messages[1].content.should eq("Enchanté Bob !")
+      history.messages[0].content.should eq("My name is Bob")
+      history.messages[1].content.should eq("Nice to meet you, Bob!")
 
-      # Tour 2
-      model2 = ScriptedChatModel.new([Core::AIMessage.new("Tu t'appelles Bob.")])
+      # Turn 2
+      model2 = ScriptedChatModel.new([Core::AIMessage.new("Your name is Bob.")])
       agent2 = ToolCallingAgent.new(model: model2, tools: registry, history: history)
-      agent2.run("Quel est mon prénom ?")
+      agent2.run("What is my first name?")
 
-      # Vérifie que le prompt du tour 2 incluait bien les messages du tour 1
+      # Verify that turn 2's prompt included turn 1's messages
       last_call_messages = model2.calls.first
-      last_call_messages.map(&.content).should contain("Je m'appelle Bob")
-      last_call_messages.map(&.content).should contain("Enchanté Bob !")
-      last_call_messages.map(&.content).should contain("Quel est mon prénom ?")
+      last_call_messages.map(&.content).should contain("My name is Bob")
+      last_call_messages.map(&.content).should contain("Nice to meet you, Bob!")
+      last_call_messages.map(&.content).should contain("What is my first name?")
     end
 
-    it "expose au modèle un outil enregistré APRÈS la création de l'agent" do
+    it "exposes to the model a tool registered AFTER the agent was created" do
       registry = Core::ToolRegistry.new
       model = ScriptedChatModel.new([Core::AIMessage.new("ok")])
 
       agent = ToolCallingAgent.new(model: model, tools: registry)
-      # Enregistrement tardif : le re-binding par run doit l'exposer au modèle.
-      registry.register(Core::LambdaTool.new("late_tool", "Enregistré tardivement") { "ok" })
+      # Late registration: re-binding on run must expose it to the model.
+      registry.register(Core::LambdaTool.new("late_tool", "Registered late") { "ok" })
 
       agent.run("question")
       model.bound_tools_list.map(&.name).should contain("late_tool")
     end
 
-    it "transmet son tool_choice au modèle lié (forçage d'un outil précis)" do
+    it "passes its tool_choice to the bound model (forcing a specific tool)" do
       registry = Core::ToolRegistry.new
-      registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
-      registry.register(Core::LambdaTool.new("tool_b", "Outil B") { "b" })
+      registry.register(Core::LambdaTool.new("tool_a", "Tool A") { "a" })
+      registry.register(Core::LambdaTool.new("tool_b", "Tool B") { "b" })
 
       model = ScriptedChatModel.new([Core::AIMessage.new("ok")])
       agent = ToolCallingAgent.new(
@@ -244,9 +244,9 @@ module LangChain::Agents
       model.bound_tool_choice.should eq(Core::ToolChoice.tool("tool_b"))
     end
 
-    it "n'enregistre pas le tour dans la mémoire si l'agent échoue" do
+    it "does not record the turn in memory if the agent fails" do
       registry = Core::ToolRegistry.new
-      registry.register(Core::LambdaTool.new("loop_tool", "Outil en boucle") { "ok" })
+      registry.register(Core::LambdaTool.new("loop_tool", "Looping tool") { "ok" })
       history = Memory::InMemoryChatHistory.new
 
       infinite_tool_call = -> {
@@ -269,22 +269,22 @@ module LangChain::Agents
       )
 
       expect_raises(Errors::AgentMaxIterationsError) do
-        agent.run("Boucle infinie")
+        agent.run("Infinite loop")
       end
 
-      # Pas de question orpheline sans réponse dans l'historique.
+      # No orphan question without an answer in the history.
       history.messages.should be_empty
     end
 
     describe "#run_stream" do
-      it "streame la boucle complète : deltas, appel d'outil, résultat, final" do
+      it "streams the complete loop: deltas, tool call, result, final" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("search", "Recherche") { "42, la réponse" })
+        registry.register(Core::LambdaTool.new("search", "Search") { "42, the answer" })
 
-        # Tour 1 : réflexion partielle + appel d'outil ; tour 2 : réponse finale.
+        # Turn 1: partial reasoning + tool call; turn 2: final answer.
         model = ScriptedStreamAgentModel.new
-        model.steps << {["Je cherche", "..."], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
-        model.steps << {["Voilà", " !"], nil}
+        model.steps << {["I'm looking", "..."], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Here it is", "!"], nil}
 
         agent = ToolCallingAgent.new(model: model, tools: registry)
         events = [] of AgentStreamEvent
@@ -300,57 +300,57 @@ module LangChain::Agents
           AgentStreamEvent::Kind::Final,
         ])
 
-        # Deltas de texte dans l'ordre
-        events[0].delta.should eq("Je cherche")
+        # Text deltas in order
+        events[0].delta.should eq("I'm looking")
         events[1].delta.should eq("...")
-        events[4].delta.should eq("Voilà")
-        events[5].delta.should eq(" !")
+        events[4].delta.should eq("Here it is")
+        events[5].delta.should eq("!")
 
-        # Appel d'outil demandé (avant exécution)
+        # Tool call requested (before execution)
         requested = events[2].tool_call.not_nil!
         requested.name.should eq("search")
         requested.id.should eq("call_1")
         events[2].tool_call_requested?.should be_true
 
-        # Résultat d'outil
+        # Tool result
         events[3].tool_result?.should be_true
         events[3].tool_call.not_nil!.id.should eq("call_1")
-        events[3].tool_result.should eq("42, la réponse")
+        events[3].tool_result.should eq("42, the answer")
 
-        # Final : AIMessage complète
+        # Final: complete AIMessage
         final_event = events.last
         final_event.final?.should be_true
-        final_event.final_message.not_nil!.content.should eq("Voilà !")
+        final_event.final_message.not_nil!.content.should eq("Here it is!")
 
-        # La valeur de retour de run_stream est l'AIMessage finale émise
+        # The return value of run_stream is the final AIMessage emitted
         returned.content.should eq(final_event.final_message.not_nil!.content)
         returned.has_tool_calls?.should be_false
       end
 
-      it "n'enregistre la mémoire qu'au succès (human + ai finale)" do
+      it "records memory only on success (human + final ai)" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("search", "Recherche") { "ok" })
+        registry.register(Core::LambdaTool.new("search", "Search") { "ok" })
         history = Memory::InMemoryChatHistory.new
 
         model = ScriptedStreamAgentModel.new
-        model.steps << {["Je cherche"], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
-        model.steps << {["Voilà !"], nil}
+        model.steps << {["I'm looking"], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Here it is!"], nil}
 
         agent = ToolCallingAgent.new(model: model, tools: registry, history: history)
         agent.run_stream("q") { |_| }
 
         history.messages.size.should eq(2)
         history.messages[0].content.should eq("q")
-        history.messages[1].content.should eq("Voilà !")
+        history.messages[1].content.should eq("Here it is!")
       end
 
-      it "exécute les middlewares à chaque tour comme run" do
+      it "runs the middlewares at each turn as run does" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("search", "Recherche") { "ok" })
+        registry.register(Core::LambdaTool.new("search", "Search") { "ok" })
 
         model = ScriptedStreamAgentModel.new
-        model.steps << {["Je cherche"], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
-        model.steps << {["Voilà !"], nil}
+        model.steps << {["I'm looking"], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Here it is!"], nil}
 
         middleware = SpyMiddleware.new
         agent = ToolCallingAgent.new(
@@ -364,9 +364,9 @@ module LangChain::Agents
         middleware.after_count.should eq(2)
       end
 
-      it "propage AgentMaxIterationsError sans émettre d'événement Final" do
+      it "propagates AgentMaxIterationsError without emitting a Final event" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("loop_tool", "Outil en boucle") { "ok" })
+        registry.register(Core::LambdaTool.new("loop_tool", "Looping tool") { "ok" })
 
         infinite = {[""], [Core::ToolCall.new(id: "call_inf", name: "loop_tool", arguments: "{}")]}
         model = ScriptedStreamAgentModel.new
@@ -376,11 +376,11 @@ module LangChain::Agents
 
         events = [] of AgentStreamEvent
         expect_raises(Errors::AgentMaxIterationsError) do
-          agent.run_stream("Boucle infinie") { |event| events << event }
+          agent.run_stream("Infinite loop") { |event| events << event }
         end
 
         events.any?(&.final?).should be_false
-        # Les événements déjà émis restent valides (appels + résultats d'outils)
+        # Events already emitted remain valid (tool calls + results)
         events.map(&.kind).should eq([
           AgentStreamEvent::Kind::ToolCallRequested,
           AgentStreamEvent::Kind::ToolResult,
@@ -389,111 +389,111 @@ module LangChain::Agents
         ])
       end
 
-      it "run (non stream) reste inchangé et n'émet rien" do
+      it "run (non-stream) remains unchanged and emits nothing" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("search", "Recherche") { "42, la réponse" })
+        registry.register(Core::LambdaTool.new("search", "Search") { "42, the answer" })
 
         model = ScriptedStreamAgentModel.new
-        model.steps << {["Je cherche", "..."], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
-        model.steps << {["Voilà", " !"], nil}
+        model.steps << {["I'm looking", "..."], [Core::ToolCall.new(id: "call_1", name: "search", arguments: "{}")]}
+        model.steps << {["Here it is", "!"], nil}
 
         agent = ToolCallingAgent.new(model: model, tools: registry)
         answer = agent.run("q")
 
-        answer.content.should eq("Voilà !")
+        answer.content.should eq("Here it is!")
         answer.has_tool_calls?.should be_false
-        # invoke et stream consomment la même séquence : 2 tours au total
+        # invoke and stream consume the same sequence: 2 turns in total
         model.calls.size.should eq(2)
       end
     end
 
-    describe "erreurs d'outils (handle_tool_errors)" do
-      # Revue : une ToolExecutionError interrompait tout le run — le
-      # modèle ne pouvait jamais corriger un appel invalide.
+    describe "tool errors (handle_tool_errors)" do
+      # Review: a ToolExecutionError interrupted the whole run — the
+      # model could never correct an invalid call.
 
-      it "renvoie une erreur d'arguments au modèle, qui se corrige au tour suivant" do
+      it "returns an arguments error to the model, which corrects it on the next turn" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo") do |args|
-          "18°C à #{args.city}"
+        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Weather") do |args|
+          "18°C in #{args.city}"
         end)
 
         bad_call = Core::AIMessage.new("", tool_calls: [
-          Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({"ville": "Paris"})),
+          Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({"town": "Paris"})),
         ])
         good_call = Core::AIMessage.new("", tool_calls: [
           Core::ToolCall.new(id: "c2", name: "get_weather", arguments: %({"city": "Paris"})),
         ])
-        model = ScriptedChatModel.new([bad_call, good_call, Core::AIMessage.new("18°C à Paris.")])
+        model = ScriptedChatModel.new([bad_call, good_call, Core::AIMessage.new("18°C in Paris.")])
 
-        result = ToolCallingAgent.new(model: model, tools: registry).run("Météo ?")
+        result = ToolCallingAgent.new(model: model, tools: registry).run("Weather?")
 
-        result.content.should eq("18°C à Paris.")
+        result.content.should eq("18°C in Paris.")
         model.calls.size.should eq(3)
         error_msg, ok_msg = tool_messages(model)
         error_msg.tool_call_id.should eq("c1")
         error_msg.error?.should be_true
         ok_msg.error?.should be_false
-        error_msg.content.should contain("Arguments invalides pour l'outil 'get_weather'")
-        error_msg.content.should contain("Corrigez l'appel")
+        error_msg.content.should contain("Invalid arguments for tool 'get_weather'")
+        error_msg.content.should contain("Fix the call")
         ok_msg.tool_call_id.should eq("c2")
-        ok_msg.content.should eq("18°C à Paris")
+        ok_msg.content.should eq("18°C in Paris")
       end
 
-      it "renvoie un outil halluciné au modèle avec la liste des outils disponibles" do
+      it "returns a hallucinated tool to the model with the list of available tools" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        registry.register(Core::LambdaTool.new("tool_a", "Tool A") { "a" })
 
         hallucinated = Core::AIMessage.new("", tool_calls: [
-          Core::ToolCall.new(id: "c1", name: "inexistant", arguments: "{}"),
+          Core::ToolCall.new(id: "c1", name: "nonexistent", arguments: "{}"),
         ])
-        model = ScriptedChatModel.new([hallucinated, Core::AIMessage.new("fin")])
+        model = ScriptedChatModel.new([hallucinated, Core::AIMessage.new("done")])
 
-        ToolCallingAgent.new(model: model, tools: registry).run("q").content.should eq("fin")
+        ToolCallingAgent.new(model: model, tools: registry).run("q").content.should eq("done")
         feedback = tool_messages(model).first.content
-        feedback.should contain("Tool not found: inexistant")
-        feedback.should contain("Outils disponibles : tool_a")
+        feedback.should contain("Tool not found: nonexistent")
+        feedback.should contain("Available tools: tool_a")
       end
 
-      it "normalise et renvoie une exception quelconque levée par l'outil" do
+      it "normalizes and returns any exception raised by the tool" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("boom", "Échoue") { |_| raise "division par zéro" })
+        registry.register(Core::LambdaTool.new("boom", "Fails") { |_| raise "division by zero" })
 
         call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "boom", arguments: "{}")])
-        model = ScriptedChatModel.new([call, Core::AIMessage.new("désolé")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("sorry")])
 
-        ToolCallingAgent.new(model: model, tools: registry).run("q").content.should eq("désolé")
-        tool_messages(model).first.content.should contain("division par zéro")
+        ToolCallingAgent.new(model: model, tools: registry).run("q").content.should eq("sorry")
+        tool_messages(model).first.content.should contain("division by zero")
       end
 
-      it "propage l'erreur si handle_tool_errors: false (comportement historique)" do
+      it "propagates the error if handle_tool_errors: false (historical behavior)" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo") { |args| args.city })
+        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Weather") { |args| args.city })
         call = Core::AIMessage.new("", tool_calls: [
           Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({})),
         ])
-        model = ScriptedChatModel.new([call, Core::AIMessage.new("jamais atteint")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("never reached")])
         agent = ToolCallingAgent.new(model: model, tools: registry, handle_tool_errors: false)
 
-        expect_raises(Errors::ToolExecutionError, /Arguments invalides/) { agent.run("q") }
+        expect_raises(Errors::ToolExecutionError, /Invalid arguments/) { agent.run("q") }
         model.calls.size.should eq(1)
       end
 
-      it "propage toujours les pannes d'infrastructure (MCPError de transport)" do
+      it "always propagates infrastructure failures (transport MCPError)" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("remote", "Outil MCP") do |_|
-          raise Errors::MCPError.new("Connexion MCP fermée inopinément")
+        registry.register(Core::LambdaTool.new("remote", "MCP tool") do |_|
+          raise Errors::MCPError.new("MCP connection closed unexpectedly")
         end)
         call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "remote", arguments: "{}")])
-        model = ScriptedChatModel.new([call, Core::AIMessage.new("jamais atteint")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("never reached")])
 
-        expect_raises(Errors::MCPError, /Connexion MCP fermée/) do
+        expect_raises(Errors::MCPError, /MCP connection closed/) do
           ToolCallingAgent.new(model: model, tools: registry).run("q")
         end
       end
 
-      it "run_stream signale l'échec via ToolResult#tool_error?" do
+      it "run_stream signals failure via ToolResult#tool_error?" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Météo") { |args| args.city })
+        registry.register(Core::TypedLambdaTool(WeatherArgs).new("get_weather", "Weather") { |args| args.city })
 
         model = ScriptedStreamAgentModel.new
         model.steps << {[""], [Core::ToolCall.new(id: "c1", name: "get_weather", arguments: %({}))]}
@@ -504,33 +504,33 @@ module LangChain::Agents
 
         result_event = events.find!(&.tool_result?)
         result_event.tool_error?.should be_true
-        result_event.tool_result.not_nil!.should contain("Arguments invalides")
+        result_event.tool_result.not_nil!.should contain("Invalid arguments")
         events.last.final?.should be_true
       end
     end
 
-    describe "tool_choice contraignant limité au premier tour" do
-      # Revue : un choix `required` / outil forcé maintenu à chaque tour
-      # interdisait toute réponse finale → AgentMaxIterationsError garantie.
+    describe "binding tool_choice limited to the first turn" do
+      # Review: a `required` choice / forced tool maintained at every turn
+      # prevented any final answer → guaranteed AgentMaxIterationsError.
 
-      it "ToolChoice.required : forcé au 1er tour, relâché ensuite — l'agent conclut" do
+      it "ToolChoice.required: forced on turn 1, released afterwards — the agent concludes" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        registry.register(Core::LambdaTool.new("tool_a", "Tool A") { "a" })
         call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
-        model = ScriptedChatModel.new([call, Core::AIMessage.new("réponse finale")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("final answer")])
 
         agent = ToolCallingAgent.new(model: model, tools: registry,
           tool_choice: Core::ToolChoice.required, max_iterations: 3)
 
-        agent.run("q").content.should eq("réponse finale")
+        agent.run("q").content.should eq("final answer")
         model.call_tool_choices.should eq([Core::ToolChoice.required, nil])
       end
 
-      it "ToolChoice.tool(n) avec disable_parallel_tool_use : relâché en auto en conservant le flag" do
+      it "ToolChoice.tool(n) with disable_parallel_tool_use: released to auto while keeping the flag" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        registry.register(Core::LambdaTool.new("tool_a", "Tool A") { "a" })
         call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
-        model = ScriptedChatModel.new([call, call, Core::AIMessage.new("fin")])
+        model = ScriptedChatModel.new([call, call, Core::AIMessage.new("done")])
 
         forced = Core::ToolChoice.tool("tool_a", disable_parallel_tool_use: true)
         ToolCallingAgent.new(model: model, tools: registry, tool_choice: forced).run("q")
@@ -539,11 +539,11 @@ module LangChain::Agents
         model.call_tool_choices.should eq([forced, relaxed, relaxed])
       end
 
-      it "ToolChoice.auto est conservé à tous les tours" do
+      it "ToolChoice.auto is kept at every turn" do
         registry = Core::ToolRegistry.new
-        registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+        registry.register(Core::LambdaTool.new("tool_a", "Tool A") { "a" })
         call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
-        model = ScriptedChatModel.new([call, Core::AIMessage.new("fin")])
+        model = ScriptedChatModel.new([call, Core::AIMessage.new("done")])
 
         choice = Core::ToolChoice.auto(disable_parallel_tool_use: true)
         ToolCallingAgent.new(model: model, tools: registry, tool_choice: choice).run("q")
@@ -553,24 +553,24 @@ module LangChain::Agents
     end
   end
 
-  describe "propagation de RunnableConfig" do
-    it "AgentExecutor#invoke transmet la config au modèle et aux middlewares" do
-      # Revue : la config LCEL (timeout, tags...) était ignorée par l'exécuteur.
+  describe "propagation of RunnableConfig" do
+    it "AgentExecutor#invoke passes the config to the model and the middlewares" do
+      # Review: the LCEL config (timeout, tags...) was ignored by the executor.
       registry = Core::ToolRegistry.new
-      registry.register(Core::LambdaTool.new("tool_a", "Outil A") { "a" })
+      registry.register(Core::LambdaTool.new("tool_a", "Tool A") { "a" })
       call = Core::AIMessage.new("", tool_calls: [Core::ToolCall.new(id: "c1", name: "tool_a", arguments: "{}")])
-      model = ScriptedChatModel.new([call, Core::AIMessage.new("fin")])
+      model = ScriptedChatModel.new([call, Core::AIMessage.new("done")])
       spy = SpyMiddleware.new
       agent = ToolCallingAgent.new(model: model, tools: registry, middlewares: [spy.as(AgentMiddleware)])
 
       config = Core::RunnableConfig.new(tags: ["prod"], timeout: 5.seconds)
-      AgentExecutor.new(agent).invoke("q", config).content.should eq("fin")
+      AgentExecutor.new(agent).invoke("q", config).content.should eq("done")
 
       model.call_configs.should eq([config, config])
       spy.seen_tags.should eq([["prod"], ["prod"]])
     end
 
-    it "run_stream transmet la config au streaming du modèle" do
+    it "run_stream passes the config to the model's streaming" do
       model = RecordingStreamModel.new
       config = Core::RunnableConfig.new(timeout: 3.seconds)
       ToolCallingAgent.new(model: model, tools: Core::ToolRegistry.new).run_stream("q", config: config) { |_| }
@@ -579,36 +579,36 @@ module LangChain::Agents
   end
 
   describe AgentExecutor do
-    it "s'exécute comme un Runnable LCEL" do
+    it "runs as an LCEL Runnable" do
       registry = Core::ToolRegistry.new
-      model = ScriptedChatModel.new([Core::AIMessage.new("Réponse finale de l'exécuteur")])
+      model = ScriptedChatModel.new([Core::AIMessage.new("Final answer from the executor")])
       agent = ToolCallingAgent.new(model: model, tools: registry)
-      executor = AgentExecutor.new(agent, system_prompt: "Système")
+      executor = AgentExecutor.new(agent, system_prompt: "System")
 
-      # Invocable comme un Runnable(String, AIMessage)
+      # Invokable as a Runnable(String, AIMessage)
       result = executor.invoke("Question")
-      result.content.should eq("Réponse finale de l'exécuteur")
+      result.content.should eq("Final answer from the executor")
     end
 
-    it "run_stream délègue à ToolCallingAgent#run_stream" do
+    it "run_stream delegates to ToolCallingAgent#run_stream" do
       registry = Core::ToolRegistry.new
 
       model = ScriptedStreamAgentModel.new
-      model.steps << {["Réponse ", "finale"], nil}
+      model.steps << {["Final ", "answer"], nil}
 
       agent = ToolCallingAgent.new(model: model, tools: registry)
-      executor = AgentExecutor.new(agent, system_prompt: "Système")
+      executor = AgentExecutor.new(agent, system_prompt: "System")
 
       events = [] of AgentStreamEvent
       result = executor.run_stream("Question") { |event| events << event }
 
-      result.content.should eq("Réponse finale")
+      result.content.should eq("Final answer")
       events.map(&.kind).should eq([
         AgentStreamEvent::Kind::TextDelta,
         AgentStreamEvent::Kind::TextDelta,
         AgentStreamEvent::Kind::Final,
       ])
-      events.last.final_message.not_nil!.content.should eq("Réponse finale")
+      events.last.final_message.not_nil!.content.should eq("Final answer")
     end
   end
 end

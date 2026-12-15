@@ -1,14 +1,14 @@
 module LangChain::Core
-  # Configuration d'exécution propagée le long d'une chaîne LCEL.
+  # Runtime configuration propagated along an LCEL chain.
   #
-  # - `max_concurrency` : appliqué par `Runnable#batch` (borne de fibers).
-  # - `timeout` : délai max de lecture/écriture socket PAR REQUÊTE, transmis
-  #   aux providers via `invoke(input, config)` et appliqué par `ClientPool`
-  #   (un dépassement lève `Errors::TimeoutError`).
-  # - `tags` / `metadata` : joints aux événements de callbacks, et exposés
-  #   aux middlewares d'agent via `AgentState#config` (traçage).
-  # - `callbacks` : gestionnaires de callbacks du cycle de vie, consommés
-  #   par les chaînes composées (`Chain#invoke`).
+  # - `max_concurrency`: applied by `Runnable#batch` (fiber bound).
+  # - `timeout`: maximum socket read/write delay PER REQUEST, passed
+  #   to providers via `invoke(input, config)` and applied by `ClientPool`
+  #   (exceeding it raises `Errors::TimeoutError`).
+  # - `tags` / `metadata`: joined to callback events, and exposed
+  #   to agent middlewares via `AgentState#config` (tracing).
+  # - `callbacks`: lifecycle callback handlers, consumed
+  #   by composed chains (`Chain#invoke`).
   struct RunnableConfig
     getter tags : Array(String)
     getter metadata : Hash(String, String)

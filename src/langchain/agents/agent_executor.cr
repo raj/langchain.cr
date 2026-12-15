@@ -1,6 +1,6 @@
 module LangChain::Agents
-  # Exécuteur d'agent composable en LCEL (`Runnable(String, AIMessage)`).
-  # Encapsule la boucle d'exécution d'un `ToolCallingAgent`.
+  # Composable agent executor in LCEL (`Runnable(String, AIMessage)`).
+  # Encapsulates the execution loop of a `ToolCallingAgent`.
   class AgentExecutor
     include Core::Runnable(String, Core::AIMessage)
 
@@ -10,8 +10,8 @@ module LangChain::Agents
     def initialize(@agent : ToolCallingAgent, @system_prompt : String? = nil)
     end
 
-    # Contrat LCEL : `config` (timeout, tags, metadata...) est propagé à
-    # l'agent — modèle et middlewares.
+    # LCEL contract: `config` (timeout, tags, metadata...) is propagated to
+    # the agent — model and middlewares.
     def invoke(input : String, config : Core::RunnableConfig? = nil) : Core::AIMessage
       @agent.run(input, system_prompt: @system_prompt, config: config)
     end
@@ -21,9 +21,9 @@ module LangChain::Agents
       @agent.run(input, system_prompt: system_prompt || @system_prompt, config: config)
     end
 
-    # Streaming de l'agent via l'exécuteur (délègue à ToolCallingAgent#run_stream).
-    # NB : `Runnable#stream` (contrat LCEL) reste le repli dégradé à émission
-    # unique — les événements d'agent ne sont pas des AIMessage.
+    # Streaming of the agent via the executor (delegates to ToolCallingAgent#run_stream).
+    # NB: `Runnable#stream` (LCEL contract) remains the degraded fallback with a single
+    # emission — agent events are not AIMessages.
     def run_stream(input : String, system_prompt : String? = nil,
                    config : Core::RunnableConfig? = nil,
                    &on_event : AgentStreamEvent ->) : Core::AIMessage

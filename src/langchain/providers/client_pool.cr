@@ -1,27 +1,27 @@
 require "http/client"
 
 module LangChain::Providers
-  # Pool de connexions HTTP persistantes (keep-alive) avec politique de
-  # retries partagée par tous les fournisseurs.
+  # Pool of persistent HTTP connections (keep-alive) with a retry policy
+  # shared by all providers.
   #
-  # - Un canal borné de clients ; un emprunt **exclusif** par fiber via
-  #   `with_client` (un `HTTP::Client` n'est pas sûr en usage concurrent).
-  # - Connexion remplacée si une requête échoue (état douteux).
-  # - Retries sur 429/500/502/503/504 : backoff exponentiel + jitter,
-  #   respect de l'en-tête `Retry-After` (plafonné à `MAX_RETRY_DELAY`).
-  #   `max_retries` compte les NOUVELLES tentatives : `max_retries: 3`
-  #   = 4 requêtes au plus. Après épuisement, levée d'une erreur typée
+  # - A bounded channel of clients; an **exclusive** checkout per fiber via
+  #   `with_client` (an `HTTP::Client` is not safe for concurrent use).
+  # - Connection replaced if a request fails (suspect state).
+  # - Retries on 429/500/502/503/504: exponential backoff + jitter,
+  #   honoring the `Retry-After` header (capped at `MAX_RETRY_DELAY`).
+  #   `max_retries` counts RETRY attempts: `max_retries: 3`
+  #   = at most 4 requests. After exhaustion, raises a typed error
   #   (`Errors::RateLimitError`, `Errors::APIError`, ...).
   class ClientPool
-    # 408 (timeout côté serveur) et 529 (Anthropic `overloaded_error`) en
-    # plus des 429/5xx classiques — comme les SDK officiels.
+    # 408 (server-side timeout) and 529 (Anthropic `overloaded_error`) in
+    # addition to the classic 429/5xx — like the official SDKs.
     RETRYABLE_STATUSES   = {408, 429, 500, 502, 503, 504, 529}
     DEFAULT_MAX_RETRIES  =       3
     DEFAULT_BASE_DELAY   = 0.5_f64
     RETRY_JITTER_SECONDS =    0.25
-    # Plafond d'attente entre deux tentatives : un `Retry-After` de
-    # plusieurs minutes bloquerait l'appelant sans signal — au-delà, mieux
-    # vaut échouer vite (l'erreur typée porte le statut).
+    # Cap on the wait between two attempts: a `Retry-After` of
+    # several minutes would block the caller with no signal — beyond this, better
+    # to fail fast (the typed error carries the status).
     MAX_RETRY_DELAY = 30.seconds
 
     getter base_url : URI
@@ -34,35 +34,35 @@ module LangChain::Providers
       @connect_timeout : Time::Span = 15.seconds,
       @max_retry_delay : Time::Span = MAX_RETRY_DELAY,
     )
-      # Création paresseuse : les clients ne sont instanciés qu'à la demande
-      # (un usage séquentiel n'ouvre qu'UNE connexion, contrairement à un
-      # pré-remplissage FIFO qui alternerait entre les clients du pool).
+      # Lazy creation: clients are only instantiated on demand
+      # (sequential use opens only ONE connection, unlike a
+      # FIFO pre-fill that would alternate between the pool's clients).
       @idle = Channel(HTTP::Client).new(@pool_size)
       @created = Atomic(Int32).new(0)
-      # `HTTP::Client.new(uri)` ne garde que l'hôte, le port et TLS : le
-      # CHEMIN de `base_url` (`https://api.openai.com/v1`, `.../api/v1`)
-      # serait perdu. Il préfixe donc chaque requête.
+      # `HTTP::Client.new(uri)` only keeps the host, port and TLS: the
+      # PATH of `base_url` (`https://api.openai.com/v1`, `.../api/v1`)
+      # would be lost. It therefore prefixes each request.
       @path_prefix = @base_url.path.rstrip('/')
     end
 
-    # Chemin complet d'une requête : préfixe de `base_url` + chemin relatif
-    # du fournisseur (`/v1` + `/chat/completions`).
+    # Full path of a request: `base_url` prefix + relative path
+    # of the provider (`/v1` + `/chat/completions`).
     def request_path(path : String) : String
       "#{@path_prefix}#{path}"
     end
 
-    # Emprunte un client (bloque si le pool est épuisé), exécute le bloc,
-    # remet le client au pool. En cas d'exception, la connexion —
-    # potentiellement corrompue — est fermée et remplacée.
+    # Checks out a client (blocks if the pool is exhausted), executes the block,
+    # returns the client to the pool. On exception, the connection —
+    # potentially corrupted — is closed and replaced.
     #
-    # NB : bloc transmis par `yield` (non capturé) pour autoriser le `yield`
-    # des méthodes appelantes à travers la chaîne de forwarding. La
-    # restitution est dans un `ensure` : un `break` / `return` dans le bloc
-    # de l'appelant (ex. abandon d'un `stream`) court-circuite le flot
-    # normal ET le `rescue` — sans `ensure`, le client serait perdu et le
-    # pool s'épuiserait jusqu'au blocage. Toute sortie anormale (exception
-    # ou abandon, réponse potentiellement non consommée) remplace la
-    # connexion.
+    # NB: block passed via `yield` (not captured) to allow the `yield`
+    # of calling methods to pass through the forwarding chain. The
+    # return is in an `ensure`: a `break` / `return` in the caller's block
+    # (e.g. abandoning a `stream`) short-circuits the normal flow
+    # AND the `rescue` — without `ensure`, the client would be lost and the
+    # pool would exhaust until it blocks. Any abnormal exit (exception
+    # or abandonment, potentially unconsumed response) replaces the
+    # connection.
     def with_client(& : HTTP::Client -> T) forall T
       client = checkout
       completed = false
@@ -72,7 +72,7 @@ module LangChain::Providers
         result
       ensure
         if completed
-          @idle.send(client) # rend la connexion au pool
+          @idle.send(client) # return the connection to the pool
         else
           client.close rescue nil
           @idle.send(build_client)
@@ -80,10 +80,10 @@ module LangChain::Providers
       end
     end
 
-    # Applique un délai max de lecture/écriture socket à LA requête en cours
-    # (`RunnableConfig#timeout` propagé par les providers). Le client est
-    # emprunté en exclusivité : la mutation est sûre, et les délais du pool
-    # sont restaurés systématiquement ensuite.
+    # Applies a maximum socket read/write delay to the CURRENT request
+    # (`RunnableConfig#timeout` propagated by the providers). The client is
+    # checked out exclusively: the mutation is safe, and the pool's timeouts
+    # are systematically restored afterwards.
     private def with_request_timeout(client : HTTP::Client, timeout : Time::Span?, & : -> T) forall T
       return yield if timeout.nil?
       client.read_timeout = timeout
@@ -96,8 +96,8 @@ module LangChain::Providers
       end
     end
 
-    # POST JSON non streamant, avec retries et levée d'erreur typée.
-    # `timeout` : délai max de lecture/écriture socket pour CHAQUE tentative.
+    # Non-streaming JSON POST, with retries and typed error raising.
+    # `timeout`: maximum socket read/write delay for EACH attempt.
     def post_json(path : String, body : String, headers : HTTP::Headers,
                   max_retries : Int32 = @max_retries,
                   timeout : Time::Span? = nil) : HTTP::Client::Response
@@ -117,15 +117,15 @@ module LangChain::Providers
         sleep backoff_delay(response, attempt)
       end
     rescue ex : IO::TimeoutError
-      raise Errors::TimeoutError.new("Délai dépassé (#{(timeout || @timeout).total_seconds}s) sur POST #{path}")
+      raise Errors::TimeoutError.new("Timed out (#{(timeout || @timeout).total_seconds}s) on POST #{path}")
     end
 
-    # POST JSON streamant (SSE). Le bloc reçoit la réponse dont le
-    # `body_io` se lit au fil de l'eau. Les statuts retryables sont
-    # consommés (corps vidé) puis retentis ; toute autre erreur est levée
-    # avant l'appel au bloc. Bloc transmis par `yield` (forwarding).
-    # `timeout` : délai max entre lectures/écritures socket (flux SSE :
-    # un silence plus long que `timeout` interrompt le flux).
+    # Streaming (SSE) JSON POST. The block receives the response whose
+    # `body_io` is read as it arrives. Retryable statuses are
+    # consumed (body drained) then retried; any other error is raised
+    # before the block is called. Block passed via `yield` (forwarding).
+    # `timeout`: maximum delay between socket reads/writes (SSE stream:
+    # a silence longer than `timeout` interrupts the stream).
     def post_stream(path : String, body : String, headers : HTTP::Headers,
                     max_retries : Int32 = @max_retries,
                     timeout : Time::Span? = nil,
@@ -161,14 +161,14 @@ module LangChain::Providers
         sleep delay
       end
     rescue ex : IO::TimeoutError
-      raise Errors::TimeoutError.new("Délai dépassé (#{(timeout || @timeout).total_seconds}s) sur POST #{path} (stream)")
+      raise Errors::TimeoutError.new("Timed out (#{(timeout || @timeout).total_seconds}s) on POST #{path} (stream)")
     end
 
-    # Ferme toutes les connexions inactives du pool (au mieux — best effort).
+    # Closes all idle connections in the pool (best effort).
     #
-    # NB : après `close`, une requête en cours qui rendrait son client au
-    # pool lèverait `Channel::ClosedError` dans sa fiber — n'appelez `close`
-    # qu'une fois tout le travail arrêté.
+    # NB: after `close`, an in-flight request that would return its client to the
+    # pool would raise `Channel::ClosedError` in its fiber — only call `close`
+    # once all work has stopped.
     def close : Nil
       loop do
         client = select
@@ -183,22 +183,22 @@ module LangChain::Providers
       @idle.close
     end
 
-    # Retourne un client inactif, ou en crée un nouveau si le plafond
-    # `pool_size` n'est pas atteint, ou bloque en attendant un retour.
+    # Returns an idle client, or creates a new one if the `pool_size`
+    # cap has not been reached, or blocks waiting for a return.
     #
-    # NB : `receive?` bloquerait sur un canal vide ouvert ; la tentative
-    # non bloquante passe par un `select` avec branche `else`.
+    # NB: `receive?` would block on an empty open channel; the non-blocking
+    # attempt goes through a `select` with an `else` branch.
     private def checkout : HTTP::Client
       select
       when client = @idle.receive
         return client
       else
-        # aucun client inactif immédiatement disponible
+        # no idle client immediately available
       end
 
       loop do
         current = @created.get
-        return @idle.receive if current >= @pool_size # pool plein : attendre
+        return @idle.receive if current >= @pool_size # pool full: wait
         if @created.compare_and_set(current, current + 1)
           return build_client
         end
@@ -217,7 +217,7 @@ module LangChain::Providers
       end
     end
 
-    # `Retry-After` (secondes) si présent, sinon backoff exponentiel + jitter.
+    # `Retry-After` (seconds) if present, otherwise exponential backoff + jitter.
     private def backoff_delay(response : HTTP::Client::Response, attempt : Int32) : Time::Span
       delay = if retry_after = response.headers["Retry-After"]?.try(&.to_f?)
                 retry_after.seconds

@@ -1,6 +1,6 @@
 module LangChain::MCP
-  # Adaptateur convertissant un outil MCP (`ToolDefinition`) en un `Core::Tool`
-  # utilisable directement dans `ToolRegistry` ou `ToolCallingAgent`.
+  # Adapter converting an MCP tool (`ToolDefinition`) into a `Core::Tool`
+  # usable directly in `ToolRegistry` or `ToolCallingAgent`.
   class ToolAdapter < Core::Tool
     getter client : Client
     getter definition : ToolDefinition

@@ -1,38 +1,38 @@
 module LangChain::Core
-  # Génération de JSON Schema à la compilation : un struct (ou class)
-  # incluant `WithJsonSchema` expose `self.json_schema` construit à partir
-  # de ses variables d'instance. Les descriptions se déclarent via
-  # l'annotation standard `@[JSON::Field(description: "...")]`.
+  # Compile-time JSON Schema generation: a struct (or class)
+  # including `WithJsonSchema` exposes `self.json_schema` built from
+  # its instance variables. Descriptions are declared via
+  # the standard `@[JSON::Field(description: "...")]` annotation.
   #
-  # Types mappés : `String` → string, `Bool` → boolean, `Int*` → integer,
-  # `Float*` → number, `Array(T)` → array avec `items` (récursif), enum
-  # (non `@[Flags]`) → string + `enum` (noms en snake_case, la forme de
-  # `to_json` ; `from_json` les accepte), types incluant `WithJsonSchema` →
-  # object (récursif), autres → schéma libre. Un ivar nilable ou doté d'une
-  # valeur par défaut n'est pas listé dans `required`.
+  # Mapped types: `String` → string, `Bool` → boolean, `Int*` → integer,
+  # `Float*` → number, `Array(T)` → array with `items` (recursive), enum
+  # (not `@[Flags]`) → string + `enum` (snake_case names, the form
+  # of `to_json`; `from_json` accepts them), types including `WithJsonSchema` →
+  # object (recursive), others → free schema. A nilable ivar or one with a
+  # default value is not listed in `required`.
   #
-  # Fidélité à `JSON::Serializable` : le nom de propriété est la clé JSON
-  # (`@[JSON::Field(key: "userName")]`), et les champs `ignore: true` ou
-  # `ignore_deserialize: true` (jamais lus par `from_json`) sont omis du
-  # schéma.
+  # Fidelity to `JSON::Serializable`: the property name is the JSON key
+  # (`@[JSON::Field(key: "userName")]`), and fields with `ignore: true` or
+  # `ignore_deserialize: true` (never read by `from_json`) are omitted from the
+  # schema.
   #
-  # ## Mode strict (`json_schema(strict: true)`)
-  # Format exigé par les sorties structurées (OpenAI Structured Outputs,
-  # Anthropic `output_config`) — vérifié empiriquement sur Crystal 1.18 :
-  # `null` explicite est accepté par `JSON::Serializable` pour un champ
-  # **nilable** (→ `nil`) et pour un champ **à valeur par défaut** (défaut
-  # conservé), mais refusé pour un champ pur. En mode strict :
-  # - TOUS les champs sont requis (contrainte des APIs) ;
-  # - nilables et champs à défaut émettent une union `type: [T, "null"]`
-  #   (optionnalité exprimée par null) ;
-  # - les champs purs restent `type: T` (null ferait échouer `from_json`) ;
-  # - la racine reçoit `additionalProperties: false`.
+  # ## Strict mode (`json_schema(strict: true)`)
+  # Format required by structured outputs (OpenAI Structured Outputs,
+  # Anthropic `output_config`) — empirically verified on Crystal 1.18:
+  # explicit `null` is accepted by `JSON::Serializable` for a **nilable** field
+  # (→ `nil`) and for a field **with a default value** (default
+  # kept), but refused for a pure field. In strict mode:
+  # - ALL fields are required (API constraint);
+  # - nilables and fields with a default emit a `type: [T, "null"]` union
+  #   (optionality expressed by null);
+  # - pure fields remain `type: T` (null would make `from_json` fail);
+  # - the root receives `additionalProperties: false`.
   #
-  # ## Limites connues
-  # - Les unions (`Int32 | String`) sont mappées sur le PREMIER type non
-  #   nil de l'union — le schéma généré est alors approximatif.
-  # - `Hash(...)` et les enums `@[Flags]` tombent dans le cas « schéma
-  #   libre » (non supporté par le mode strict des APIs).
+  # ## Known limits
+  # - Unions (`Int32 | String`) are mapped onto the FIRST non-nil type
+  #   of the union — the generated schema is then approximate.
+  # - `Hash(...)` and `@[Flags]` enums fall into the "free schema" case
+  #   (not supported by the APIs' strict mode).
   #
   # ```
   # struct CalculatorArgs
@@ -40,7 +40,7 @@ module LangChain::Core
   #   include LangChain::Core::WithJsonSchema
   #
   #   getter a : Int32
-  #   @[JSON::Field(description: "Second nombre")]
+  #   @[JSON::Field(description: "Second number")]
   #   getter b : Int32?
   # end
   #
@@ -48,10 +48,10 @@ module LangChain::Core
   # ```
   module WithJsonSchema
     macro included
-      # `strict : Bool = false` : mode strict des sorties structurées
-      # (cf. doc du module). Paramètre RUNTIME — la décision vit dans le
-      # `SchemaBuilder` ; les interpolations macro restent des littéraux
-      # compile-time (clés, req, types) et `strict` est du code généré.
+      # `strict : Bool = false`: strict mode of structured outputs
+      # (cf. module doc). RUNTIME parameter — the decision lives in the
+      # `SchemaBuilder`; macro interpolations remain compile-time literals
+      # (keys, req, types) and `strict` is generated code.
       def self.json_schema(strict : Bool = false) : ::JSON::Any
         {% verbatim do %}
           builder = ::LangChain::Core::SchemaBuilder.new(strict)
@@ -83,12 +83,12 @@ module LangChain::Core
     end
   end
 
-  # Constructeur runtime piloté par la macro `WithJsonSchema` (usage interne).
+  # Runtime builder driven by the `WithJsonSchema` macro (internal use).
   #
-  # Mode strict (`new(strict: true)`) : TOUS les champs deviennent requis ;
-  # un champ passé avec `required: false` (nilable ou à valeur par défaut —
-  # les deux acceptent `null` explicite dans `from_json`) émet une union
-  # `type: [T, "null"]` ; la racine reçoit `additionalProperties: false`.
+  # Strict mode (`new(strict: true)`): ALL fields become required;
+  # a field passed with `required: false` (nilable or with a default value —
+  # both accept explicit `null` in `from_json`) emits a union
+  # `type: [T, "null"]`; the root receives `additionalProperties: false`.
   class SchemaBuilder
     @properties = Hash(String, JSON::Any).new
     @required = [] of JSON::Any
@@ -96,9 +96,9 @@ module LangChain::Core
     def initialize(@strict : Bool = false)
     end
 
-    # Fragment de schéma d'un TYPE (résolu à la compilation, récursif pour
-    # les tableaux et objets imbriqués). `strict` est l'expression runtime
-    # propagée aux objets imbriqués.
+    # Schema fragment of a TYPE (resolved at compile time, recursive for
+    # arrays and nested objects). `strict` is the runtime expression
+    # propagated to nested objects.
     macro fragment(type, strict)
       {% t = type.resolve %}
       {% if t.union? %}
@@ -133,17 +133,17 @@ module LangChain::Core
       {% end %}
     end
 
-    # Déclare une propriété. En mode strict, un champ non requis (nilable
-    # ou à défaut — les deux acceptent `null` explicite dans `from_json`)
-    # reçoit une union `type: [T, "null"]` et devient requis.
+    # Declares a property. In strict mode, a non-required field (nilable
+    # or with a default — both accept explicit `null` in `from_json`)
+    # receives a `type: [T, "null"]` union and becomes required.
     def property(name : String, fragment : JSON::Any, description : String?,
                  required : Bool) : Nil
       schema = fragment.as_h.dup
       schema["description"] = JSON::Any.new(description) if description
       if @strict && !required && (type = schema["type"]?)
         schema["type"] = JSON::Any.new([type, JSON::Any.new("null")])
-        # `enum` est appliqué EN PLUS de `type` : sans `null` dans la liste,
-        # la valeur nulle resterait interdite.
+        # `enum` is applied IN ADDITION to `type`: without `null` in the list,
+        # the null value would remain forbidden.
         if values = schema["enum"]?.try(&.as_a?)
           schema["enum"] = JSON::Any.new(values + [JSON::Any.new(nil)])
         end

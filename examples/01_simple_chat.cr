@@ -1,31 +1,31 @@
 require "../src/langchain"
 
-# Exemple 1 : Dialogue simple avec un modèle de chat OpenAI ou compatible.
-# Nécessite la variable d'environnement OPENAI_API_KEY pour l'exécution réseau.
+# Example 1: Simple conversation with an OpenAI or compatible chat model.
+# Requires the OPENAI_API_KEY environment variable for a live network call.
 
 api_key = ENV["OPENAI_API_KEY"]? || "demo_key"
 model = LangChain::Providers::OpenAIChatModel.new("gpt-4o-mini", api_key: api_key)
 
 messages = [
-  LangChain::Core::SystemMessage.new("Tu es un assistant concis et précis."),
-  LangChain::Core::HumanMessage.new("Explique la philosophie du langage Crystal en 2 phrases."),
+  LangChain::Core::SystemMessage.new("You are a concise and accurate assistant."),
+  LangChain::Core::HumanMessage.new("Explain the philosophy of the Crystal language in 2 sentences."),
 ] of LangChain::Core::Message
 
-puts "== Invocations directes avec #{model.model} =="
+puts "== Direct calls with #{model.model} =="
 
 if ENV["OPENAI_API_KEY"]?
   response = model.invoke(messages)
-  puts "\nRéponse du modèle :"
+  puts "\nModel response:"
   puts response.content
 
   if usage = response.usage
-    puts "\nUsage des tokens :"
+    puts "\nToken usage:"
     puts "  Prompt     : #{usage.prompt_tokens}"
-    puts "  Complétion : #{usage.completion_tokens}"
+    puts "  Completion : #{usage.completion_tokens}"
     puts "  Total      : #{usage.total_tokens}"
   end
 else
-  puts "\n[Mode démo sans clé API]"
-  puts "Le modèle est configuré pour #{model.base_url} avec le modèle #{model.model}."
-  puts "Exportez OPENAI_API_KEY=... pour déclencher l'appel réseau réel."
+  puts "\n[Demo mode without an API key]"
+  puts "The model is configured for #{model.base_url} with the #{model.model} model."
+  puts "Export OPENAI_API_KEY=... to trigger the real network call."
 end
